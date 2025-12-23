@@ -1,4 +1,5 @@
 local utils = require("conflict-marker.utils")
+local jj = require("conflict-marker.jj")
 
 local M = {}
 
@@ -420,6 +421,15 @@ function M.setup(config)
 
     ---@param bufnr integer
     local function check_file(bufnr)
+        -- Check for Jujutsu conflict first (has %%%%%%% marker)
+        if jj.is_jj_conflict(bufnr) then
+            local c = jj.JjConflict:new(bufnr)
+            c:init()
+            M.config.on_attach(c)
+            return
+        end
+
+        -- Fall back to Git conflict detection (has ======= marker)
         local conflict = 0
 
         vim.api.nvim_buf_call(bufnr, function()

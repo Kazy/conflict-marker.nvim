@@ -1,0 +1,461 @@
+describe("jujutsu", function()
+    local nvim
+    local lines
+
+    local exec_lua = function(fn, ...)
+        return vim.fn.rpcrequest(nvim, "nvim_exec_lua", fn, { ... })
+    end
+
+    before_each(function()
+        nvim = vim.fn.jobstart({ "nvim", "--embed", "--headless" }, { rpc = true })
+        exec_lua([[require("conflict-marker").setup()]])
+    end)
+
+    after_each(function()
+        vim.fn.jobstop(nvim)
+    end)
+
+    describe("detection", function()
+        it("detects jujutsu conflict markers", function()
+            lines = {
+                [[<<<<<<< Conflict 1 of 1]],
+                [[%%%%%%% Changes from base to side #1]],
+                [[ apple]],
+                [[-grape]],
+                [[+grapefruit]],
+                [[ orange]],
+                [[+++++++ Contents of side #2]],
+                [[APPLE]],
+                [[GRAPE]],
+                [[ORANGE]],
+                [[>>>>>>> Conflict 1 of 1 ends]],
+            }
+
+            local has_conflict = exec_lua(
+                [[
+                    local lines = ({...})[1]
+                    vim.api.nvim_buf_set_lines(0, 0, -1, true, lines)
+                    vim.cmd("doautocmd BufReadPost")
+
+                    -- Check if the Conflict command exists (indicates conflict was detected)
+                    local commands = vim.api.nvim_buf_get_commands(0, {})
+                    return commands["Conflict"] ~= nil
+                ]],
+                lines
+            )
+
+            assert.is_true(has_conflict)
+        end)
+
+        it("does not detect conflict in normal file", function()
+            lines = {
+                [[local foo = 1]],
+                [[local bar = 2]],
+                [[print(foo + bar)]],
+            }
+
+            local has_conflict = exec_lua(
+                [[
+                    local lines = ({...})[1]
+                    vim.api.nvim_buf_set_lines(0, 0, -1, true, lines)
+                    vim.cmd("doautocmd BufReadPost")
+
+                    local commands = vim.api.nvim_buf_get_commands(0, {})
+                    return commands["Conflict"] ~= nil
+                ]],
+                lines
+            )
+
+            assert.is_false(has_conflict)
+        end)
+    end)
+
+    describe("highlighting", function()
+        it("highlights start and end markers", function()
+            lines = {
+                [[<<<<<<< Conflict 1 of 1]],
+                [[%%%%%%% Changes from base to side #1]],
+                [[ apple]],
+                [[-grape]],
+                [[+grapefruit]],
+                [[ orange]],
+                [[+++++++ Contents of side #2]],
+                [[APPLE]],
+                [[GRAPE]],
+                [[ORANGE]],
+                [[>>>>>>> Conflict 1 of 1 ends]],
+            }
+
+            local result = exec_lua(
+                [[
+                    local lines = ({...})[1]
+                    vim.api.nvim_buf_set_lines(0, 0, -1, true, lines)
+                    vim.cmd("doautocmd BufReadPost")
+
+                    -- Get extmarks from the highlight namespace
+                    local ns = vim.api.nvim_get_namespaces()["conflict-marker.nvim/jj-hl"]
+                    if not ns then
+                        return { has_ns = false }
+                    end
+
+                    local extmarks = vim.api.nvim_buf_get_extmarks(0, ns, 0, -1, { details = true })
+                    local highlights = {}
+                    for _, mark in ipairs(extmarks) do
+                        local row = mark[2]
+                        local details = mark[4]
+                        if details.hl_group then
+                            highlights[row + 1] = details.hl_group
+                        end
+                    end
+
+                    return {
+                        has_ns = true,
+                        start_hl = highlights[1],
+                        end_hl = highlights[11],
+                    }
+                ]],
+                lines
+            )
+
+            assert.is_true(result.has_ns, "Highlight namespace should exist")
+            assert.equals("ConflictJjStartMarker", result.start_hl, "Start marker should be highlighted")
+            assert.equals("ConflictJjEndMarker", result.end_hl, "End marker should be highlighted")
+        end)
+
+        it("highlights diff section (marker and +/- lines)", function()
+            lines = {
+                [[<<<<<<< Conflict 1 of 1]],
+                [[%%%%%%% Changes from base to side #1]],
+                [[ apple]],
+                [[-grape]],
+                [[+grapefruit]],
+                [[ orange]],
+                [[+++++++ Contents of side #2]],
+                [[APPLE]],
+                [[GRAPE]],
+                [[ORANGE]],
+                [[>>>>>>> Conflict 1 of 1 ends]],
+            }
+
+            local result = exec_lua(
+                [[
+                    local lines = ({...})[1]
+                    vim.api.nvim_buf_set_lines(0, 0, -1, true, lines)
+                    vim.cmd("doautocmd BufReadPost")
+
+                    local ns = vim.api.nvim_get_namespaces()["conflict-marker.nvim/jj-hl"]
+                    local extmarks = vim.api.nvim_buf_get_extmarks(0, ns, 0, -1, { details = true })
+                    local highlights = {}
+                    for _, mark in ipairs(extmarks) do
+                        local row = mark[2]
+                        local details = mark[4]
+                        if details.hl_group then
+                            highlights[row + 1] = details.hl_group
+                        end
+                    end
+
+                    return {
+                        diff_marker_hl = highlights[2],    -- %%%%%%% line
+                        context_hl = highlights[3],        -- " apple" (context)
+                        removed_hl = highlights[4],        -- "-grape" (removed)
+                        added_hl = highlights[5],          -- "+grapefruit" (added)
+                        context2_hl = highlights[6],       -- " orange" (context)
+                    }
+                ]],
+                lines
+            )
+
+            assert.equals("ConflictJjDiffMarker", result.diff_marker_hl, "Diff marker should be highlighted")
+            assert.equals("ConflictJjDiffContext", result.context_hl, "Context line should be highlighted")
+            assert.equals("ConflictJjDiffRemoved", result.removed_hl, "Removed line should be highlighted")
+            assert.equals("ConflictJjDiffAdded", result.added_hl, "Added line should be highlighted")
+            assert.equals("ConflictJjDiffContext", result.context2_hl, "Context line should be highlighted")
+        end)
+
+        it("highlights snapshot section (marker and content)", function()
+            lines = {
+                [[<<<<<<< Conflict 1 of 1]],
+                [[%%%%%%% Changes from base to side #1]],
+                [[ apple]],
+                [[+++++++ Contents of side #2]],
+                [[APPLE]],
+                [[GRAPE]],
+                [[ORANGE]],
+                [[>>>>>>> Conflict 1 of 1 ends]],
+            }
+
+            local result = exec_lua(
+                [[
+                    local lines = ({...})[1]
+                    vim.api.nvim_buf_set_lines(0, 0, -1, true, lines)
+                    vim.cmd("doautocmd BufReadPost")
+
+                    local ns = vim.api.nvim_get_namespaces()["conflict-marker.nvim/jj-hl"]
+                    local extmarks = vim.api.nvim_buf_get_extmarks(0, ns, 0, -1, { details = true })
+                    local highlights = {}
+                    for _, mark in ipairs(extmarks) do
+                        local row = mark[2]
+                        local details = mark[4]
+                        if details.hl_group then
+                            highlights[row + 1] = details.hl_group
+                        end
+                    end
+
+                    return {
+                        snapshot_marker_hl = highlights[4],  -- +++++++ line
+                        snapshot_hl_1 = highlights[5],       -- APPLE
+                        snapshot_hl_2 = highlights[6],       -- GRAPE
+                        snapshot_hl_3 = highlights[7],       -- ORANGE
+                    }
+                ]],
+                lines
+            )
+
+            assert.equals("ConflictJjSnapshotMarker", result.snapshot_marker_hl, "Snapshot marker should be highlighted")
+            assert.equals("ConflictJjSnapshot", result.snapshot_hl_1, "Snapshot content should be highlighted")
+            assert.equals("ConflictJjSnapshot", result.snapshot_hl_2, "Snapshot content should be highlighted")
+            assert.equals("ConflictJjSnapshot", result.snapshot_hl_3, "Snapshot content should be highlighted")
+        end)
+    end)
+
+    describe("commands", function()
+        it("Conflict side1 reconstructs from diff (context + added lines)", function()
+            lines = {
+                [[<<<<<<< Conflict 1 of 1]],
+                [[%%%%%%% Changes from base to side #1]],
+                [[ apple]],
+                [[-grape]],
+                [[+grapefruit]],
+                [[ orange]],
+                [[+++++++ Contents of side #2]],
+                [[APPLE]],
+                [[GRAPE]],
+                [[ORANGE]],
+                [[>>>>>>> Conflict 1 of 1 ends]],
+            }
+
+            local result = exec_lua(
+                [[
+                    local lines = ({...})[1]
+                    vim.api.nvim_buf_set_lines(0, 0, -1, true, lines)
+                    vim.cmd("doautocmd BufReadPost")
+                    vim.cmd("Conflict side1")
+                    return vim.api.nvim_buf_get_lines(0, 0, -1, true)
+                ]],
+                lines
+            )
+
+            assert.is_same({
+                "apple",
+                "grapefruit",
+                "orange",
+            }, result)
+        end)
+
+        it("Conflict side2 keeps snapshot content", function()
+            lines = {
+                [[<<<<<<< Conflict 1 of 1]],
+                [[%%%%%%% Changes from base to side #1]],
+                [[ apple]],
+                [[-grape]],
+                [[+grapefruit]],
+                [[ orange]],
+                [[+++++++ Contents of side #2]],
+                [[APPLE]],
+                [[GRAPE]],
+                [[ORANGE]],
+                [[>>>>>>> Conflict 1 of 1 ends]],
+            }
+
+            local result = exec_lua(
+                [[
+                    local lines = ({...})[1]
+                    vim.api.nvim_buf_set_lines(0, 0, -1, true, lines)
+                    vim.cmd("doautocmd BufReadPost")
+                    vim.cmd("Conflict side2")
+                    return vim.api.nvim_buf_get_lines(0, 0, -1, true)
+                ]],
+                lines
+            )
+
+            assert.is_same({
+                "APPLE",
+                "GRAPE",
+                "ORANGE",
+            }, result)
+        end)
+
+        it("Conflict both keeps side1 followed by side2", function()
+            lines = {
+                [[<<<<<<< Conflict 1 of 1]],
+                [[%%%%%%% Changes from base to side #1]],
+                [[ apple]],
+                [[-grape]],
+                [[+grapefruit]],
+                [[ orange]],
+                [[+++++++ Contents of side #2]],
+                [[APPLE]],
+                [[GRAPE]],
+                [[ORANGE]],
+                [[>>>>>>> Conflict 1 of 1 ends]],
+            }
+
+            local result = exec_lua(
+                [[
+                    local lines = ({...})[1]
+                    vim.api.nvim_buf_set_lines(0, 0, -1, true, lines)
+                    vim.cmd("doautocmd BufReadPost")
+                    vim.cmd("Conflict both")
+                    return vim.api.nvim_buf_get_lines(0, 0, -1, true)
+                ]],
+                lines
+            )
+
+            assert.is_same({
+                "apple",
+                "grapefruit",
+                "orange",
+                "APPLE",
+                "GRAPE",
+                "ORANGE",
+            }, result)
+        end)
+
+        it("Conflict none removes entire conflict block", function()
+            lines = {
+                [[<<<<<<< Conflict 1 of 1]],
+                [[%%%%%%% Changes from base to side #1]],
+                [[ apple]],
+                [[+++++++ Contents of side #2]],
+                [[APPLE]],
+                [[>>>>>>> Conflict 1 of 1 ends]],
+            }
+
+            local result = exec_lua(
+                [[
+                    local lines = ({...})[1]
+                    vim.api.nvim_buf_set_lines(0, 0, -1, true, lines)
+                    vim.cmd("doautocmd BufReadPost")
+                    vim.cmd("Conflict none")
+                    return vim.api.nvim_buf_get_lines(0, 0, -1, true)
+                ]],
+                lines
+            )
+
+            assert.is_same({ "" }, result)
+        end)
+
+        it("selects conflict under cursor when multiple conflicts exist", function()
+            lines = {
+                [[<<<<<<< Conflict 1 of 2]],
+                [[%%%%%%% Changes from base to side #1]],
+                [[ first]],
+                [[+++++++ Contents of side #2]],
+                [[FIRST]],
+                [[>>>>>>> Conflict 1 of 2 ends]],
+                [[<<<<<<< Conflict 2 of 2]],
+                [[%%%%%%% Changes from base to side #1]],
+                [[ second]],
+                [[+++++++ Contents of side #2]],
+                [[SECOND]],
+                [[>>>>>>> Conflict 2 of 2 ends]],
+            }
+
+            local result = exec_lua(
+                [[
+                    local lines = ({...})[1]
+                    vim.api.nvim_buf_set_lines(0, 0, -1, true, lines)
+                    vim.cmd("doautocmd BufReadPost")
+                    -- Position cursor in the second conflict
+                    vim.api.nvim_win_set_cursor(0, { 9, 0 })
+                    vim.cmd("Conflict side1")
+                    return vim.api.nvim_buf_get_lines(0, 0, -1, true)
+                ]],
+                lines
+            )
+
+            -- First conflict should remain, second should be resolved
+            assert.is_same({
+                [[<<<<<<< Conflict 1 of 2]],
+                [[%%%%%%% Changes from base to side #1]],
+                [[ first]],
+                [[+++++++ Contents of side #2]],
+                [[FIRST]],
+                [[>>>>>>> Conflict 1 of 2 ends]],
+                "second",
+            }, result)
+        end)
+
+        it("Conflict current chooses side1 when cursor is in diff section", function()
+            lines = {
+                [[<<<<<<< Conflict 1 of 1]],
+                [[%%%%%%% Changes from base to side #1]],
+                [[ apple]],
+                [[-grape]],
+                [[+grapefruit]],
+                [[ orange]],
+                [[+++++++ Contents of side #2]],
+                [[APPLE]],
+                [[GRAPE]],
+                [[ORANGE]],
+                [[>>>>>>> Conflict 1 of 1 ends]],
+            }
+
+            local result = exec_lua(
+                [[
+                    local lines = ({...})[1]
+                    vim.api.nvim_buf_set_lines(0, 0, -1, true, lines)
+                    vim.cmd("doautocmd BufReadPost")
+                    -- Position cursor in the diff section (line 4: -grape)
+                    vim.api.nvim_win_set_cursor(0, { 4, 0 })
+                    vim.cmd("Conflict current")
+                    return vim.api.nvim_buf_get_lines(0, 0, -1, true)
+                ]],
+                lines
+            )
+
+            -- Should resolve to side1 (diff reconstruction)
+            assert.is_same({
+                "apple",
+                "grapefruit",
+                "orange",
+            }, result)
+        end)
+
+        it("Conflict current chooses side2 when cursor is in snapshot section", function()
+            lines = {
+                [[<<<<<<< Conflict 1 of 1]],
+                [[%%%%%%% Changes from base to side #1]],
+                [[ apple]],
+                [[-grape]],
+                [[+grapefruit]],
+                [[ orange]],
+                [[+++++++ Contents of side #2]],
+                [[APPLE]],
+                [[GRAPE]],
+                [[ORANGE]],
+                [[>>>>>>> Conflict 1 of 1 ends]],
+            }
+
+            local result = exec_lua(
+                [[
+                    local lines = ({...})[1]
+                    vim.api.nvim_buf_set_lines(0, 0, -1, true, lines)
+                    vim.cmd("doautocmd BufReadPost")
+                    -- Position cursor in the snapshot section (line 9: GRAPE)
+                    vim.api.nvim_win_set_cursor(0, { 9, 0 })
+                    vim.cmd("Conflict current")
+                    return vim.api.nvim_buf_get_lines(0, 0, -1, true)
+                ]],
+                lines
+            )
+
+            -- Should resolve to side2 (snapshot content)
+            assert.is_same({
+                "APPLE",
+                "GRAPE",
+                "ORANGE",
+            }, result)
+        end)
+    end)
+end)
