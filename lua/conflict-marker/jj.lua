@@ -291,7 +291,7 @@ function JjConflict:choose_side_n(n)
         return
     end
 
-    -- For snapshot-style conflicts, directly select the Nth snapshot
+    -- For snapshot-style conflicts (has ------- base), directly select the Nth snapshot
     if is_snapshot_style then
         if n > #snapshots or n < 1 then
             return  -- Invalid side number
@@ -303,31 +303,52 @@ function JjConflict:choose_side_n(n)
         return
     end
 
-    -- For diff-style conflicts, fall back to original behavior
+    -- For diff-style conflicts
     local _, _, diff_marker, snapshot_marker = self:find_conflict_markers()
     if not diff_marker or not snapshot_marker then
         return
     end
 
-    if n == 1 then
-        -- Reconstruct side 1 from diff: context lines + added lines, skip removed lines
-        local diff_lines = vim.api.nvim_buf_get_lines(self.bufnr, diff_marker, snapshot_marker - 1, false)
-        local result = {}
-        for _, line in ipairs(diff_lines) do
-            local first_char = line:sub(1, 1)
-            if first_char == " " then
-                table.insert(result, line:sub(2))
-            elseif first_char == "+" then
-                table.insert(result, line:sub(2))
+    local result = {}
+
+    -- Check if snapshot comes before diff (rebase case) or after (simple case)
+    if snapshot_marker < diff_marker then
+        -- Snapshot first, diff after (rebase case)
+        if n == 1 then
+            -- side1 = snapshot content
+            result = vim.api.nvim_buf_get_lines(self.bufnr, snapshot_marker, diff_marker - 1, false)
+        elseif n == 2 then
+            -- side2 = reconstructed from diff (context + added, skip removed and markers)
+            local diff_lines = vim.api.nvim_buf_get_lines(self.bufnr, diff_marker, conflict_end - 1, false)
+            for _, line in ipairs(diff_lines) do
+                local first_char = line:sub(1, 1)
+                if first_char == " " then
+                    table.insert(result, line:sub(2))
+                elseif first_char == "+" and not line:match("^%+%+%+%+%+%+%+") then
+                    table.insert(result, line:sub(2))
+                end
             end
-            -- Skip lines starting with - or backslash (label continuation)
         end
-        vim.api.nvim_buf_set_lines(self.bufnr, conflict_start - 1, conflict_end, false, result)
-    elseif n == 2 then
-        -- Get snapshot content
-        local snapshot_lines = vim.api.nvim_buf_get_lines(self.bufnr, snapshot_marker, conflict_end - 1, false)
-        vim.api.nvim_buf_set_lines(self.bufnr, conflict_start - 1, conflict_end, false, snapshot_lines)
+    else
+        -- Diff first, snapshot after (simple case)
+        if n == 1 then
+            -- side1 = reconstructed from diff
+            local diff_lines = vim.api.nvim_buf_get_lines(self.bufnr, diff_marker, snapshot_marker - 1, false)
+            for _, line in ipairs(diff_lines) do
+                local first_char = line:sub(1, 1)
+                if first_char == " " then
+                    table.insert(result, line:sub(2))
+                elseif first_char == "+" and not line:match("^%+%+%+%+%+%+%+") then
+                    table.insert(result, line:sub(2))
+                end
+            end
+        elseif n == 2 then
+            -- side2 = snapshot content
+            result = vim.api.nvim_buf_get_lines(self.bufnr, snapshot_marker, conflict_end - 1, false)
+        end
     end
+
+    vim.api.nvim_buf_set_lines(self.bufnr, conflict_start - 1, conflict_end, false, result)
 end
 
 function JjConflict:choose_side1()

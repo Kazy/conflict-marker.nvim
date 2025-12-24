@@ -703,5 +703,63 @@ describe("jujutsu", function()
                 "ORANGE",
             }, result)
         end)
+
+        it("Conflict side1 and side2 work when snapshot comes before diff (rebase case)", function()
+            -- This is the "snapshot first, diff after" case seen in some rebases
+            lines = {
+                [[fn main() {]],
+                [[<<<<<<<]],
+                [[+++++++]],
+                [[    print("Hello, world!");]],
+                [[    print("Goodbye, world!");]],
+                [[%%%%%%%]],
+                [[     print_hello();]],
+                [[-    print_goodbye();]],
+                [[>>>>>>>]],
+                [[}]],
+            }
+
+            local result_side1 = exec_lua(
+                [[
+                    local lines = ({...})[1]
+                    vim.api.nvim_buf_set_lines(0, 0, -1, true, lines)
+                    vim.cmd("doautocmd BufReadPost")
+                    -- Position cursor inside the conflict
+                    vim.api.nvim_win_set_cursor(0, { 4, 0 })
+                    vim.cmd("Conflict side1")
+                    return vim.api.nvim_buf_get_lines(0, 0, -1, true)
+                ]],
+                lines
+            )
+
+            -- side1 = snapshot content
+            assert.is_same({
+                [[fn main() {]],
+                [[    print("Hello, world!");]],
+                [[    print("Goodbye, world!");]],
+                [[}]],
+            }, result_side1)
+
+            local result_side2 = exec_lua(
+                [[
+                    local lines = ({...})[1]
+                    vim.api.nvim_buf_set_lines(0, 0, -1, true, lines)
+                    vim.cmd("doautocmd BufReadPost")
+                    -- Position cursor inside the conflict
+                    vim.api.nvim_win_set_cursor(0, { 4, 0 })
+                    vim.cmd("Conflict side2")
+                    return vim.api.nvim_buf_get_lines(0, 0, -1, true)
+                ]],
+                lines
+            )
+
+            -- side2 = reconstructed from diff (context lines only, no - lines)
+            -- The diff line " print_hello();" becomes "print_hello();" after stripping leading space marker
+            assert.is_same({
+                [[fn main() {]],
+                [[    print_hello();]],
+                [[}]],
+            }, result_side2)
+        end)
     end)
 end)
