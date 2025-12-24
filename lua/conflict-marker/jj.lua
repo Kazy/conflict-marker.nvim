@@ -6,6 +6,7 @@ local CONFLICT_START = "^<<<<<<<"
 local CONFLICT_END = "^>>>>>>>"
 local JJ_DIFF_MARKER = "^%%%%%%%"
 local JJ_SNAPSHOT_MARKER = "^+++++++"
+local JJ_LABEL_CONTINUATION = "^%\\%\\%\\%\\%\\%\\%"  -- \\\\\\\ (7 backslashes)
 
 local HL_START_MARKER = "ConflictJjStartMarker"
 local HL_END_MARKER = "ConflictJjEndMarker"
@@ -76,29 +77,32 @@ function JjConflict:refresh_hl_all()
             break
         end
 
-        -- Find diff marker and snapshot marker within this conflict
-        local diff_marker = 0
-        local snapshot_marker = 0
-        self:in_buf(function()
-            vim.fn.cursor(conflict_start, 1)
-            diff_marker = vim.fn.search(JJ_DIFF_MARKER, "cW", conflict_end)
-            if diff_marker > 0 then
-                snapshot_marker = vim.fn.search(JJ_SNAPSHOT_MARKER, "W", conflict_end)
-            end
-        end)
-
-        -- Apply highlights (convert to 0-indexed)
+        -- Apply highlights for start/end markers (convert to 0-indexed)
         self:apply_line_highlight(conflict_start - 1, conflict_start, HL_START_MARKER)
         self:apply_line_highlight(conflict_end - 1, conflict_end, HL_END_MARKER)
 
-        -- Highlight diff section
-        if diff_marker > 0 and snapshot_marker > 0 then
-            self:apply_line_highlight(diff_marker - 1, diff_marker, HL_DIFF_MARKER)
+        -- Get all lines within the conflict
+        local lines = vim.api.nvim_buf_get_lines(self.bufnr, conflict_start, conflict_end - 1, false)
 
-            -- Highlight diff content lines based on their prefix
-            local lines = vim.api.nvim_buf_get_lines(self.bufnr, diff_marker, snapshot_marker - 1, false)
-            for i, line in ipairs(lines) do
-                local row = diff_marker + i - 1  -- 0-indexed
+        -- Track current section type: nil, "diff", or "snapshot"
+        local current_section = nil
+
+        for i, line in ipairs(lines) do
+            local row = conflict_start + i - 1  -- 0-indexed
+
+            -- Check for section markers
+            if line:match("^%%%%%%%%%%%%%%") then  -- 7 percent signs (each escaped as %%)
+                self:apply_line_highlight(row, row + 1, HL_DIFF_MARKER)
+                current_section = "diff"
+            elseif line:match("^\\\\\\\\\\\\\\") then  -- 7 backslashes
+                -- Label continuation line - treat as part of marker
+                self:apply_line_highlight(row, row + 1, HL_DIFF_MARKER)
+                -- current_section stays the same (still "diff")
+            elseif line:match("^%+%+%+%+%+%+%+") then  -- 7 plus signs
+                self:apply_line_highlight(row, row + 1, HL_SNAPSHOT_MARKER)
+                current_section = "snapshot"
+            elseif current_section == "diff" then
+                -- In diff section: highlight based on first character
                 local first_char = line:sub(1, 1)
                 if first_char == "-" then
                     self:apply_line_highlight(row, row + 1, HL_DIFF_REMOVED)
@@ -107,13 +111,8 @@ function JjConflict:refresh_hl_all()
                 elseif first_char == " " then
                     self:apply_line_highlight(row, row + 1, HL_DIFF_CONTEXT)
                 end
-            end
-
-            -- Highlight snapshot section
-            self:apply_line_highlight(snapshot_marker - 1, snapshot_marker, HL_SNAPSHOT_MARKER)
-
-            -- Highlight snapshot content (lines from snapshot_marker to conflict_end)
-            for row = snapshot_marker, conflict_end - 2 do  -- 0-indexed, exclude end marker
+            elseif current_section == "snapshot" then
+                -- In snapshot section: all lines are snapshot content
                 self:apply_line_highlight(row, row + 1, HL_SNAPSHOT)
             end
         end

@@ -379,6 +379,7 @@ function M.setup(config)
 
     local diff_add = vim.api.nvim_get_hl(0, { name = "DiffAdd", link = false })
     local diff_change = vim.api.nvim_get_hl(0, { name = "DiffChange", link = false })
+    local diff_delete = vim.api.nvim_get_hl(0, { name = "DiffDelete", link = false })
 
     local augroup = vim.api.nvim_create_augroup("conflict-marker.nvim/setup", {})
 
@@ -417,6 +418,46 @@ function M.setup(config)
         bold = true,
         bg = diff_add.bg and multiply_color(diff_add.bg, 0.8),
         fg = "LightGray",
+    })
+
+    -- Jujutsu conflict highlight groups
+    vim.api.nvim_set_hl(0, "ConflictJjStartMarker", {
+        default = true,
+        bold = true,
+        fg = "LightGray",
+    })
+    vim.api.nvim_set_hl(0, "ConflictJjEndMarker", {
+        default = true,
+        bold = true,
+        fg = "LightGray",
+    })
+    vim.api.nvim_set_hl(0, "ConflictJjDiffMarker", {
+        default = true,
+        bold = true,
+        bg = diff_change.bg and multiply_color(diff_change.bg, 0.8),
+        fg = "LightGray",
+    })
+    vim.api.nvim_set_hl(0, "ConflictJjDiffContext", {
+        default = true,
+        bg = diff_change.bg,
+    })
+    vim.api.nvim_set_hl(0, "ConflictJjDiffRemoved", {
+        default = true,
+        bg = diff_delete.bg,
+    })
+    vim.api.nvim_set_hl(0, "ConflictJjDiffAdded", {
+        default = true,
+        bg = diff_add.bg,
+    })
+    vim.api.nvim_set_hl(0, "ConflictJjSnapshotMarker", {
+        default = true,
+        bold = true,
+        bg = diff_add.bg and multiply_color(diff_add.bg, 0.8),
+        fg = "LightGray",
+    })
+    vim.api.nvim_set_hl(0, "ConflictJjSnapshot", {
+        default = true,
+        bg = diff_add.bg,
     })
 
     ---@param bufnr integer

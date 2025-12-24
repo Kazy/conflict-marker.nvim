@@ -216,6 +216,77 @@ describe("jujutsu", function()
             assert.equals("ConflictJjSnapshot", result.snapshot_hl_2, "Snapshot content should be highlighted")
             assert.equals("ConflictJjSnapshot", result.snapshot_hl_3, "Snapshot content should be highlighted")
         end)
+
+        it("highlights complex conflict with snapshot first and multiple diff sections", function()
+            lines = {
+                [[<<<<<<< conflict 1 of 1]],
+                [[+++++++ abc123 "first commit" (rebased)]],
+                [[    line one]],
+                [[    line two]],
+                [[%%%%%%% diff from: def456 "parent commit"]],
+                [[\\\\\\\\        to: ghi789 "second commit"]],
+                [[     line one]],
+                [[+    line three]],
+                [[%%%%%%% diff from: jkl012 "another parent"]],
+                [[\\\\\\\\        to: mno345 "third commit"]],
+                [[     line one]],
+                [[-    line two]],
+                [[+    line four]],
+                [[>>>>>>> conflict 1 of 1 ends]],
+            }
+
+            local result = exec_lua(
+                [[
+                    local lines = ({...})[1]
+                    vim.api.nvim_buf_set_lines(0, 0, -1, true, lines)
+                    vim.cmd("doautocmd BufReadPost")
+
+                    local ns = vim.api.nvim_get_namespaces()["conflict-marker.nvim/jj-hl"]
+                    local extmarks = vim.api.nvim_buf_get_extmarks(0, ns, 0, -1, { details = true })
+                    local highlights = {}
+                    for _, mark in ipairs(extmarks) do
+                        local row = mark[2]
+                        local details = mark[4]
+                        if details.hl_group then
+                            highlights[row + 1] = details.hl_group
+                        end
+                    end
+
+                    return {
+                        start_hl = highlights[1],
+                        snapshot_marker_hl = highlights[2],
+                        snapshot_content_1 = highlights[3],
+                        snapshot_content_2 = highlights[4],
+                        diff1_marker_hl = highlights[5],
+                        diff1_continuation_hl = highlights[6],
+                        diff1_context = highlights[7],
+                        diff1_added = highlights[8],
+                        diff2_marker_hl = highlights[9],
+                        diff2_continuation_hl = highlights[10],
+                        diff2_context = highlights[11],
+                        diff2_removed = highlights[12],
+                        diff2_added = highlights[13],
+                        end_hl = highlights[14],
+                    }
+                ]],
+                lines
+            )
+
+            assert.equals("ConflictJjStartMarker", result.start_hl)
+            assert.equals("ConflictJjSnapshotMarker", result.snapshot_marker_hl)
+            assert.equals("ConflictJjSnapshot", result.snapshot_content_1)
+            assert.equals("ConflictJjSnapshot", result.snapshot_content_2)
+            assert.equals("ConflictJjDiffMarker", result.diff1_marker_hl)
+            assert.equals("ConflictJjDiffMarker", result.diff1_continuation_hl)
+            assert.equals("ConflictJjDiffContext", result.diff1_context)
+            assert.equals("ConflictJjDiffAdded", result.diff1_added)
+            assert.equals("ConflictJjDiffMarker", result.diff2_marker_hl)
+            assert.equals("ConflictJjDiffMarker", result.diff2_continuation_hl)
+            assert.equals("ConflictJjDiffContext", result.diff2_context)
+            assert.equals("ConflictJjDiffRemoved", result.diff2_removed)
+            assert.equals("ConflictJjDiffAdded", result.diff2_added)
+            assert.equals("ConflictJjEndMarker", result.end_hl)
+        end)
     end)
 
     describe("commands", function()
