@@ -145,31 +145,47 @@ describe("jujutsu", function()
 
                     local ns = vim.api.nvim_get_namespaces()["conflict-marker.nvim/jj-hl"]
                     local extmarks = vim.api.nvim_buf_get_extmarks(0, ns, 0, -1, { details = true })
-                    local highlights = {}
+
+                    -- Group highlights by row, collecting all highlight groups
+                    local highlights_by_row = {}
                     for _, mark in ipairs(extmarks) do
                         local row = mark[2]
                         local details = mark[4]
                         if details.hl_group then
-                            highlights[row + 1] = details.hl_group
+                            highlights_by_row[row + 1] = highlights_by_row[row + 1] or {}
+                            table.insert(highlights_by_row[row + 1], details.hl_group)
                         end
                     end
 
+                    -- Helper to check if a row has a specific highlight
+                    local function has_hl(row, hl)
+                        local hls = highlights_by_row[row] or {}
+                        for _, h in ipairs(hls) do
+                            if h == hl then return true end
+                        end
+                        return false
+                    end
+
                     return {
-                        diff_marker_hl = highlights[2],    -- %%%%%%% line
-                        context_hl = highlights[3],        -- " apple" (context)
-                        removed_hl = highlights[4],        -- "-grape" (removed)
-                        added_hl = highlights[5],          -- "+grapefruit" (added)
-                        context2_hl = highlights[6],       -- " orange" (context)
+                        diff_marker_hl = has_hl(2, "ConflictJjDiffMarker"),
+                        context_has_prefix = has_hl(3, "ConflictJjPrefix"),
+                        context_has_side1 = has_hl(3, "ConflictJjSide1"),
+                        removed_is_excluded = has_hl(4, "ConflictJjExcluded"),
+                        added_has_prefix = has_hl(5, "ConflictJjPrefix"),
+                        added_has_side1 = has_hl(5, "ConflictJjSide1"),
+                        context2_has_side1 = has_hl(6, "ConflictJjSide1"),
                     }
                 ]],
                 lines
             )
 
-            assert.equals("ConflictJjDiffMarker", result.diff_marker_hl, "Diff marker should be highlighted")
-            assert.equals("ConflictJjDiffContext", result.context_hl, "Context line should be highlighted")
-            assert.equals("ConflictJjDiffRemoved", result.removed_hl, "Removed line should be highlighted")
-            assert.equals("ConflictJjDiffAdded", result.added_hl, "Added line should be highlighted")
-            assert.equals("ConflictJjDiffContext", result.context2_hl, "Context line should be highlighted")
+            assert.is_true(result.diff_marker_hl, "Diff marker should be highlighted")
+            assert.is_true(result.context_has_prefix, "Context prefix should be dimmed")
+            assert.is_true(result.context_has_side1, "Context content should be Side1")
+            assert.is_true(result.removed_is_excluded, "Removed line should be excluded")
+            assert.is_true(result.added_has_prefix, "Added prefix should be dimmed")
+            assert.is_true(result.added_has_side1, "Added content should be Side1")
+            assert.is_true(result.context2_has_side1, "Context content should be Side1")
         end)
 
         it("highlights snapshot section (marker and content)", function()
@@ -192,29 +208,40 @@ describe("jujutsu", function()
 
                     local ns = vim.api.nvim_get_namespaces()["conflict-marker.nvim/jj-hl"]
                     local extmarks = vim.api.nvim_buf_get_extmarks(0, ns, 0, -1, { details = true })
-                    local highlights = {}
+
+                    local highlights_by_row = {}
                     for _, mark in ipairs(extmarks) do
                         local row = mark[2]
                         local details = mark[4]
                         if details.hl_group then
-                            highlights[row + 1] = details.hl_group
+                            highlights_by_row[row + 1] = highlights_by_row[row + 1] or {}
+                            table.insert(highlights_by_row[row + 1], details.hl_group)
                         end
                     end
 
+                    local function has_hl(row, hl)
+                        local hls = highlights_by_row[row] or {}
+                        for _, h in ipairs(hls) do
+                            if h == hl then return true end
+                        end
+                        return false
+                    end
+
                     return {
-                        snapshot_marker_hl = highlights[4],  -- +++++++ line
-                        snapshot_hl_1 = highlights[5],       -- APPLE
-                        snapshot_hl_2 = highlights[6],       -- GRAPE
-                        snapshot_hl_3 = highlights[7],       -- ORANGE
+                        snapshot_marker_hl = has_hl(4, "ConflictJjSnapshotMarker"),
+                        -- Snapshot content is Side2 (diff is Side1 since it comes first)
+                        snapshot_hl_1 = has_hl(5, "ConflictJjSide2"),
+                        snapshot_hl_2 = has_hl(6, "ConflictJjSide2"),
+                        snapshot_hl_3 = has_hl(7, "ConflictJjSide2"),
                     }
                 ]],
                 lines
             )
 
-            assert.equals("ConflictJjSnapshotMarker", result.snapshot_marker_hl, "Snapshot marker should be highlighted")
-            assert.equals("ConflictJjSnapshot", result.snapshot_hl_1, "Snapshot content should be highlighted")
-            assert.equals("ConflictJjSnapshot", result.snapshot_hl_2, "Snapshot content should be highlighted")
-            assert.equals("ConflictJjSnapshot", result.snapshot_hl_3, "Snapshot content should be highlighted")
+            assert.is_true(result.snapshot_marker_hl, "Snapshot marker should be highlighted")
+            assert.is_true(result.snapshot_hl_1, "Snapshot content should be Side2")
+            assert.is_true(result.snapshot_hl_2, "Snapshot content should be Side2")
+            assert.is_true(result.snapshot_hl_3, "Snapshot content should be Side2")
         end)
 
         it("highlights snapshot-style conflict with multiple sides and base", function()
@@ -239,44 +266,55 @@ describe("jujutsu", function()
 
                     local ns = vim.api.nvim_get_namespaces()["conflict-marker.nvim/jj-hl"]
                     local extmarks = vim.api.nvim_buf_get_extmarks(0, ns, 0, -1, { details = true })
-                    local highlights = {}
+
+                    local highlights_by_row = {}
                     for _, mark in ipairs(extmarks) do
                         local row = mark[2]
                         local details = mark[4]
                         if details.hl_group then
-                            highlights[row + 1] = details.hl_group
+                            highlights_by_row[row + 1] = highlights_by_row[row + 1] or {}
+                            table.insert(highlights_by_row[row + 1], details.hl_group)
                         end
                     end
 
+                    local function has_hl(row, hl)
+                        local hls = highlights_by_row[row] or {}
+                        for _, h in ipairs(hls) do
+                            if h == hl then return true end
+                        end
+                        return false
+                    end
+
                     return {
-                        start_hl = highlights[1],
-                        snapshot_a_marker = highlights[2],
-                        snapshot_a_content1 = highlights[3],
-                        snapshot_a_content2 = highlights[4],
-                        base_marker = highlights[5],
-                        base_content = highlights[6],
-                        snapshot_b_marker = highlights[7],
-                        snapshot_b_content1 = highlights[8],
-                        snapshot_b_content2 = highlights[9],
-                        end_hl = highlights[10],
+                        start_hl = has_hl(1, "ConflictJjStartMarker"),
+                        snapshot_a_marker = has_hl(2, "ConflictJjSnapshotMarker"),
+                        snapshot_a_content1 = has_hl(3, "ConflictJjSide1"),
+                        snapshot_a_content2 = has_hl(4, "ConflictJjSide1"),
+                        base_marker = has_hl(5, "ConflictJjBaseMarker"),
+                        base_content = has_hl(6, "ConflictJjBase"),
+                        snapshot_b_marker = has_hl(7, "ConflictJjSnapshotMarker"),
+                        snapshot_b_content1 = has_hl(8, "ConflictJjSide2"),
+                        snapshot_b_content2 = has_hl(9, "ConflictJjSide2"),
+                        end_hl = has_hl(10, "ConflictJjEndMarker"),
                     }
                 ]],
                 lines
             )
 
-            assert.equals("ConflictJjStartMarker", result.start_hl)
-            assert.equals("ConflictJjSnapshotMarker", result.snapshot_a_marker)
-            assert.equals("ConflictJjSnapshot", result.snapshot_a_content1)
-            assert.equals("ConflictJjSnapshot", result.snapshot_a_content2)
-            assert.equals("ConflictJjBaseMarker", result.base_marker)
-            assert.equals("ConflictJjBase", result.base_content)
-            assert.equals("ConflictJjSnapshotMarker", result.snapshot_b_marker)
-            assert.equals("ConflictJjSnapshot", result.snapshot_b_content1)
-            assert.equals("ConflictJjSnapshot", result.snapshot_b_content2)
-            assert.equals("ConflictJjEndMarker", result.end_hl)
+            assert.is_true(result.start_hl)
+            assert.is_true(result.snapshot_a_marker)
+            assert.is_true(result.snapshot_a_content1, "First snapshot content should be Side1")
+            assert.is_true(result.snapshot_a_content2, "First snapshot content should be Side1")
+            assert.is_true(result.base_marker)
+            assert.is_true(result.base_content)
+            assert.is_true(result.snapshot_b_marker)
+            assert.is_true(result.snapshot_b_content1, "Second snapshot content should be Side2")
+            assert.is_true(result.snapshot_b_content2, "Second snapshot content should be Side2")
+            assert.is_true(result.end_hl)
         end)
 
         it("highlights complex conflict with snapshot first and multiple diff sections", function()
+            -- Snapshot comes first, so snapshot = Side1, diff = Side2
             lines = {
                 [[<<<<<<< conflict 1 of 1]],
                 [[+++++++ abc123 "first commit" (rebased)]],
@@ -302,49 +340,61 @@ describe("jujutsu", function()
 
                     local ns = vim.api.nvim_get_namespaces()["conflict-marker.nvim/jj-hl"]
                     local extmarks = vim.api.nvim_buf_get_extmarks(0, ns, 0, -1, { details = true })
-                    local highlights = {}
+
+                    local highlights_by_row = {}
                     for _, mark in ipairs(extmarks) do
                         local row = mark[2]
                         local details = mark[4]
                         if details.hl_group then
-                            highlights[row + 1] = details.hl_group
+                            highlights_by_row[row + 1] = highlights_by_row[row + 1] or {}
+                            table.insert(highlights_by_row[row + 1], details.hl_group)
                         end
                     end
 
+                    local function has_hl(row, hl)
+                        local hls = highlights_by_row[row] or {}
+                        for _, h in ipairs(hls) do
+                            if h == hl then return true end
+                        end
+                        return false
+                    end
+
                     return {
-                        start_hl = highlights[1],
-                        snapshot_marker_hl = highlights[2],
-                        snapshot_content_1 = highlights[3],
-                        snapshot_content_2 = highlights[4],
-                        diff1_marker_hl = highlights[5],
-                        diff1_continuation_hl = highlights[6],
-                        diff1_context = highlights[7],
-                        diff1_added = highlights[8],
-                        diff2_marker_hl = highlights[9],
-                        diff2_continuation_hl = highlights[10],
-                        diff2_context = highlights[11],
-                        diff2_removed = highlights[12],
-                        diff2_added = highlights[13],
-                        end_hl = highlights[14],
+                        start_hl = has_hl(1, "ConflictJjStartMarker"),
+                        snapshot_marker_hl = has_hl(2, "ConflictJjSnapshotMarker"),
+                        snapshot_content_1 = has_hl(3, "ConflictJjSide1"),
+                        snapshot_content_2 = has_hl(4, "ConflictJjSide1"),
+                        diff1_marker_hl = has_hl(5, "ConflictJjDiffMarker"),
+                        diff1_continuation_hl = has_hl(6, "ConflictJjDiffMarker"),
+                        diff1_context_has_prefix = has_hl(7, "ConflictJjPrefix"),
+                        diff1_context_has_side2 = has_hl(7, "ConflictJjSide2"),
+                        diff1_added_has_side2 = has_hl(8, "ConflictJjSide2"),
+                        diff2_marker_hl = has_hl(9, "ConflictJjDiffMarker"),
+                        diff2_continuation_hl = has_hl(10, "ConflictJjDiffMarker"),
+                        diff2_context_has_side2 = has_hl(11, "ConflictJjSide2"),
+                        diff2_removed_excluded = has_hl(12, "ConflictJjExcluded"),
+                        diff2_added_has_side2 = has_hl(13, "ConflictJjSide2"),
+                        end_hl = has_hl(14, "ConflictJjEndMarker"),
                     }
                 ]],
                 lines
             )
 
-            assert.equals("ConflictJjStartMarker", result.start_hl)
-            assert.equals("ConflictJjSnapshotMarker", result.snapshot_marker_hl)
-            assert.equals("ConflictJjSnapshot", result.snapshot_content_1)
-            assert.equals("ConflictJjSnapshot", result.snapshot_content_2)
-            assert.equals("ConflictJjDiffMarker", result.diff1_marker_hl)
-            assert.equals("ConflictJjDiffMarker", result.diff1_continuation_hl)
-            assert.equals("ConflictJjDiffContext", result.diff1_context)
-            assert.equals("ConflictJjDiffAdded", result.diff1_added)
-            assert.equals("ConflictJjDiffMarker", result.diff2_marker_hl)
-            assert.equals("ConflictJjDiffMarker", result.diff2_continuation_hl)
-            assert.equals("ConflictJjDiffContext", result.diff2_context)
-            assert.equals("ConflictJjDiffRemoved", result.diff2_removed)
-            assert.equals("ConflictJjDiffAdded", result.diff2_added)
-            assert.equals("ConflictJjEndMarker", result.end_hl)
+            assert.is_true(result.start_hl)
+            assert.is_true(result.snapshot_marker_hl)
+            assert.is_true(result.snapshot_content_1, "Snapshot content should be Side1")
+            assert.is_true(result.snapshot_content_2, "Snapshot content should be Side1")
+            assert.is_true(result.diff1_marker_hl)
+            assert.is_true(result.diff1_continuation_hl)
+            assert.is_true(result.diff1_context_has_prefix, "Diff context should have prefix")
+            assert.is_true(result.diff1_context_has_side2, "Diff context should be Side2")
+            assert.is_true(result.diff1_added_has_side2, "Diff added should be Side2")
+            assert.is_true(result.diff2_marker_hl)
+            assert.is_true(result.diff2_continuation_hl)
+            assert.is_true(result.diff2_context_has_side2, "Diff context should be Side2")
+            assert.is_true(result.diff2_removed_excluded, "Removed lines should be excluded")
+            assert.is_true(result.diff2_added_has_side2, "Diff added should be Side2")
+            assert.is_true(result.end_hl)
         end)
     end)
 

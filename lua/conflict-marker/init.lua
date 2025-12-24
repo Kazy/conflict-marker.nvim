@@ -423,51 +423,69 @@ function M.setup(config)
     })
 
     -- Jujutsu conflict highlight groups
+    -- Markers - styled to stand out and preview their section
     vim.api.nvim_set_hl(0, "ConflictJjStartMarker", {
         default = true,
         bold = true,
-        fg = "LightGray",
+        fg = "#cc7700",
+        bg = "#2a2200",
+        underline = true,
     })
     vim.api.nvim_set_hl(0, "ConflictJjEndMarker", {
         default = true,
         bold = true,
-        fg = "LightGray",
+        fg = "#cc7700",
+        bg = "#2a2200",
+        underline = true,
     })
     vim.api.nvim_set_hl(0, "ConflictJjDiffMarker", {
         default = true,
         bold = true,
-        bg = diff_change.bg and multiply_color(diff_change.bg, 0.8),
-        fg = "LightGray",
-    })
-    vim.api.nvim_set_hl(0, "ConflictJjDiffContext", {
-        default = true,
-        bg = diff_change.bg,
-    })
-    vim.api.nvim_set_hl(0, "ConflictJjDiffRemoved", {
-        default = true,
-        bg = diff_delete.bg,
-    })
-    vim.api.nvim_set_hl(0, "ConflictJjDiffAdded", {
-        default = true,
-        bg = diff_add.bg,
+        bg = "#2a2a00",
+        fg = "#b0a000",
+        underline = true,
     })
     vim.api.nvim_set_hl(0, "ConflictJjSnapshotMarker", {
         default = true,
         bold = true,
-        bg = diff_add.bg and multiply_color(diff_add.bg, 0.8),
-        fg = "LightGray",
-    })
-    vim.api.nvim_set_hl(0, "ConflictJjSnapshot", {
-        default = true,
-        bg = diff_add.bg,
+        bg = "#002a18",
+        fg = "#00aa66",
+        underline = true,
     })
     vim.api.nvim_set_hl(0, "ConflictJjBaseMarker", {
         default = true,
         bold = true,
-        fg = "LightGray",
+        fg = "Gray",
+        bg = "#2a2a2a",
+        underline = true,
     })
+
+    -- Side content (what you get when choosing each side)
+    vim.api.nvim_set_hl(0, "ConflictJjSide1", {
+        default = true,
+        bg = diff_change.bg,
+    })
+    vim.api.nvim_set_hl(0, "ConflictJjSide2", {
+        default = true,
+        bg = diff_add.bg,
+    })
+
+    -- Prefix characters (will be stripped from result)
+    vim.api.nvim_set_hl(0, "ConflictJjPrefix", {
+        default = true,
+        fg = "DarkGray",
+    })
+
+    -- Excluded content (removed lines, won't be in any result)
+    vim.api.nvim_set_hl(0, "ConflictJjExcluded", {
+        default = true,
+        fg = "DarkGray",
+    })
+
+    -- Base content (for reference, not selectable)
     vim.api.nvim_set_hl(0, "ConflictJjBase", {
         default = true,
+        fg = "Gray",
     })
 
     ---@param bufnr integer

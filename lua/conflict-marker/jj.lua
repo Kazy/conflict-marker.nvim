@@ -11,12 +11,12 @@ local JJ_BASE_MARKER = "^-------"
 local HL_START_MARKER = "ConflictJjStartMarker"
 local HL_END_MARKER = "ConflictJjEndMarker"
 local HL_DIFF_MARKER = "ConflictJjDiffMarker"
-local HL_DIFF_CONTEXT = "ConflictJjDiffContext"
-local HL_DIFF_REMOVED = "ConflictJjDiffRemoved"
-local HL_DIFF_ADDED = "ConflictJjDiffAdded"
 local HL_SNAPSHOT_MARKER = "ConflictJjSnapshotMarker"
-local HL_SNAPSHOT = "ConflictJjSnapshot"
 local HL_BASE_MARKER = "ConflictJjBaseMarker"
+local HL_SIDE1 = "ConflictJjSide1"
+local HL_SIDE2 = "ConflictJjSide2"
+local HL_PREFIX = "ConflictJjPrefix"
+local HL_EXCLUDED = "ConflictJjExcluded"
 local HL_BASE = "ConflictJjBase"
 
 local NS_HL = vim.api.nvim_create_namespace("conflict-marker.nvim/jj-hl")
@@ -43,17 +43,50 @@ function JjConflict:in_buf(fn)
     utils.in_buf(self.bufnr, fn)
 end
 
----@param start integer 0-indexed start row
----@param ending integer 0-indexed end row (exclusive)
+---@param row integer 0-indexed row
 ---@param group string highlight group name
-function JjConflict:apply_line_highlight(start, ending, group)
-    vim.api.nvim_buf_set_extmark(self.bufnr, NS_HL, start, 0, {
-        end_row = ending,
+function JjConflict:apply_line_highlight(row, group)
+    vim.api.nvim_buf_set_extmark(self.bufnr, NS_HL, row, 0, {
+        end_row = row + 1,
         end_col = 0,
         hl_eol = true,
         hl_group = group,
         priority = vim.highlight.priorities.user - 1,
     })
+end
+
+---@param row integer 0-indexed row
+---@param col_start integer 0-indexed start column
+---@param col_end integer 0-indexed end column (-1 for end of line)
+---@param group string highlight group name
+function JjConflict:apply_col_highlight(row, col_start, col_end, group)
+    local opts = {
+        end_row = row,
+        hl_group = group,
+        priority = vim.highlight.priorities.user - 1,
+    }
+    if col_end == -1 then
+        opts.end_row = row + 1
+        opts.end_col = 0
+        opts.hl_eol = true
+    else
+        opts.end_col = col_end
+    end
+    vim.api.nvim_buf_set_extmark(self.bufnr, NS_HL, row, col_start, opts)
+end
+
+---@param row integer 0-indexed row
+---@param side_hl string highlight group for side content
+function JjConflict:apply_diff_line_highlight(row, line, side_hl)
+    local first_char = line:sub(1, 1)
+    if first_char == "-" then
+        -- Excluded line (removed, won't be in result)
+        self:apply_line_highlight(row, HL_EXCLUDED)
+    elseif first_char == "+" or first_char == " " then
+        -- Content line: prefix is dimmed, rest is side content
+        self:apply_col_highlight(row, 0, 1, HL_PREFIX)
+        self:apply_col_highlight(row, 1, -1, side_hl)
+    end
 end
 
 function JjConflict:refresh_hl_all()
@@ -80,48 +113,65 @@ function JjConflict:refresh_hl_all()
         end
 
         -- Apply highlights for start/end markers (convert to 0-indexed)
-        self:apply_line_highlight(conflict_start - 1, conflict_start, HL_START_MARKER)
-        self:apply_line_highlight(conflict_end - 1, conflict_end, HL_END_MARKER)
+        self:apply_line_highlight(conflict_start - 1, HL_START_MARKER)
+        self:apply_line_highlight(conflict_end - 1, HL_END_MARKER)
 
-        -- Get all lines within the conflict
+        -- Find first diff and snapshot markers to determine order
+        local first_diff_marker = nil
+        local first_snapshot_marker = nil
+        local has_base_marker = false
+
         local lines = vim.api.nvim_buf_get_lines(self.bufnr, conflict_start, conflict_end - 1, false)
+        for i, line in ipairs(lines) do
+            if line:match("^%%%%%%%%%%%%%%") and not first_diff_marker then
+                first_diff_marker = i
+            elseif line:match("^%+%+%+%+%+%+%+") and not first_snapshot_marker then
+                first_snapshot_marker = i
+            elseif line:match("^%-%-%-%-%-%-%-") then
+                has_base_marker = true
+            end
+        end
 
-        -- Track current section type: nil, "diff", or "snapshot"
+        -- Determine which section is side1 vs side2
+        -- For snapshot-style (has base marker): snapshots are sides in order
+        -- For diff-style: first section encountered is side1
+        local diff_is_side1 = first_diff_marker and (not first_snapshot_marker or first_diff_marker < first_snapshot_marker)
+
+        -- Track current section and side number for snapshot-style conflicts
         local current_section = nil
+        local snapshot_count = 0
 
         for i, line in ipairs(lines) do
             local row = conflict_start + i - 1 -- 0-indexed
 
             -- Check for section markers
-            if line:match("^%%%%%%%%%%%%%%") then -- 7 percent signs (each escaped as %%)
-                self:apply_line_highlight(row, row + 1, HL_DIFF_MARKER)
+            if line:match("^%%%%%%%%%%%%%%") then -- 7 percent signs
+                self:apply_line_highlight(row, HL_DIFF_MARKER)
                 current_section = "diff"
-            elseif line:match("^\\\\\\\\\\\\\\") then -- 7 backslashes
-                -- Label continuation line - treat as part of marker
-                self:apply_line_highlight(row, row + 1, HL_DIFF_MARKER)
-                -- current_section stays the same (still "diff")
+            elseif line:match("^\\\\\\\\\\\\\\") then -- 7 backslashes (continuation)
+                self:apply_line_highlight(row, HL_DIFF_MARKER)
             elseif line:match("^%+%+%+%+%+%+%+") then -- 7 plus signs
-                self:apply_line_highlight(row, row + 1, HL_SNAPSHOT_MARKER)
+                self:apply_line_highlight(row, HL_SNAPSHOT_MARKER)
                 current_section = "snapshot"
-            elseif line:match("^%-%-%-%-%-%-%-") then -- 7 dashes (base marker)
-                self:apply_line_highlight(row, row + 1, HL_BASE_MARKER)
+                snapshot_count = snapshot_count + 1
+            elseif line:match("^%-%-%-%-%-%-%-") then -- 7 dashes (base)
+                self:apply_line_highlight(row, HL_BASE_MARKER)
                 current_section = "base"
             elseif current_section == "diff" then
-                -- In diff section: highlight based on first character
-                local first_char = line:sub(1, 1)
-                if first_char == "-" then
-                    self:apply_line_highlight(row, row + 1, HL_DIFF_REMOVED)
-                elseif first_char == "+" then
-                    self:apply_line_highlight(row, row + 1, HL_DIFF_ADDED)
-                elseif first_char == " " then
-                    self:apply_line_highlight(row, row + 1, HL_DIFF_CONTEXT)
-                end
+                local side_hl = diff_is_side1 and HL_SIDE1 or HL_SIDE2
+                self:apply_diff_line_highlight(row, line, side_hl)
             elseif current_section == "snapshot" then
-                -- In snapshot section: all lines are snapshot content
-                self:apply_line_highlight(row, row + 1, HL_SNAPSHOT)
+                -- For snapshot-style conflicts with base, use snapshot_count
+                -- For diff-style, use the inverse of diff
+                local side_hl
+                if has_base_marker then
+                    side_hl = snapshot_count == 1 and HL_SIDE1 or HL_SIDE2
+                else
+                    side_hl = diff_is_side1 and HL_SIDE2 or HL_SIDE1
+                end
+                self:apply_line_highlight(row, side_hl)
             elseif current_section == "base" then
-                -- In base section: all lines are base content
-                self:apply_line_highlight(row, row + 1, HL_BASE)
+                self:apply_line_highlight(row, HL_BASE)
             end
         end
     end
