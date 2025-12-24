@@ -11,6 +11,159 @@ describe("jujutsu", function()
         exec_lua([[require("conflict-marker").setup()]])
     end)
 
+    describe("on_attach", function()
+        it("calls on_attach with type='jj' for jujutsu conflicts", function()
+            -- Need a fresh nvim instance with custom on_attach
+            vim.fn.jobstop(nvim)
+            nvim = vim.fn.jobstart({ "nvim", "--embed", "--headless" }, { rpc = true })
+
+            lines = {
+                [[<<<<<<< Conflict 1 of 1]],
+                [[%%%%%%% Changes from base to side #1]],
+                [[ apple]],
+                [[+++++++ Contents of side #2]],
+                [[APPLE]],
+                [[>>>>>>> Conflict 1 of 1 ends]],
+            }
+
+            local result = exec_lua(
+                [[
+                    local lines = ({...})[1]
+                    local captured_type = nil
+
+                    require("conflict-marker").setup({
+                        on_attach = function(conflict)
+                            captured_type = conflict.type
+                        end
+                    })
+
+                    vim.api.nvim_buf_set_lines(0, 0, -1, true, lines)
+                    vim.cmd("doautocmd BufReadPost")
+
+                    return captured_type
+                ]],
+                lines
+            )
+
+            assert.equals("jj", result)
+        end)
+
+        it("calls on_attach with type='git' for git conflicts", function()
+            -- Need a fresh nvim instance with custom on_attach
+            vim.fn.jobstop(nvim)
+            nvim = vim.fn.jobstart({ "nvim", "--embed", "--headless" }, { rpc = true })
+
+            lines = {
+                [[<<<<<<< HEAD]],
+                [[our changes]],
+                [[=======]],
+                [[their changes]],
+                [[>>>>>>> branch]],
+            }
+
+            local result = exec_lua(
+                [[
+                    local lines = ({...})[1]
+                    local captured_type = nil
+
+                    require("conflict-marker").setup({
+                        on_attach = function(conflict)
+                            captured_type = conflict.type
+                        end
+                    })
+
+                    vim.api.nvim_buf_set_lines(0, 0, -1, true, lines)
+                    vim.cmd("doautocmd BufReadPost")
+
+                    return captured_type
+                ]],
+                lines
+            )
+
+            assert.equals("git", result)
+        end)
+
+        it("respects highlights=false for jujutsu conflicts", function()
+            -- Need a fresh nvim instance with custom config
+            vim.fn.jobstop(nvim)
+            nvim = vim.fn.jobstart({ "nvim", "--embed", "--headless" }, { rpc = true })
+
+            lines = {
+                [[<<<<<<< Conflict 1 of 1]],
+                [[%%%%%%% Changes from base to side #1]],
+                [[ apple]],
+                [[+++++++ Contents of side #2]],
+                [[APPLE]],
+                [[>>>>>>> Conflict 1 of 1 ends]],
+            }
+
+            local result = exec_lua(
+                [[
+                    local lines = ({...})[1]
+
+                    require("conflict-marker").setup({
+                        highlights = false
+                    })
+
+                    vim.api.nvim_buf_set_lines(0, 0, -1, true, lines)
+                    vim.cmd("doautocmd BufReadPost")
+
+                    -- Check that no JJ highlights were applied
+                    local ns = vim.api.nvim_get_namespaces()["conflict-marker.nvim/jj-hl"]
+                    if not ns then
+                        return { has_highlights = false }
+                    end
+
+                    local extmarks = vim.api.nvim_buf_get_extmarks(0, ns, 0, -1, {})
+                    return { has_highlights = #extmarks > 0 }
+                ]],
+                lines
+            )
+
+            assert.is_false(result.has_highlights, "Should not apply highlights when highlights=false")
+        end)
+
+        it("provides bufnr in on_attach callback", function()
+            -- Need a fresh nvim instance with custom on_attach
+            vim.fn.jobstop(nvim)
+            nvim = vim.fn.jobstart({ "nvim", "--embed", "--headless" }, { rpc = true })
+
+            lines = {
+                [[<<<<<<< Conflict 1 of 1]],
+                [[%%%%%%% Changes from base to side #1]],
+                [[ apple]],
+                [[+++++++ Contents of side #2]],
+                [[APPLE]],
+                [[>>>>>>> Conflict 1 of 1 ends]],
+            }
+
+            local result = exec_lua(
+                [[
+                    local lines = ({...})[1]
+                    local captured_bufnr = nil
+                    local current_bufnr = vim.api.nvim_get_current_buf()
+
+                    require("conflict-marker").setup({
+                        on_attach = function(conflict)
+                            captured_bufnr = conflict.bufnr
+                        end
+                    })
+
+                    vim.api.nvim_buf_set_lines(0, 0, -1, true, lines)
+                    vim.cmd("doautocmd BufReadPost")
+
+                    return {
+                        captured = captured_bufnr,
+                        current = current_bufnr,
+                    }
+                ]],
+                lines
+            )
+
+            assert.equals(result.current, result.captured)
+        end)
+    end)
+
     after_each(function()
         vim.fn.jobstop(nvim)
     end)

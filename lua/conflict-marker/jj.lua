@@ -24,6 +24,7 @@ local NS_HL = vim.api.nvim_create_namespace("conflict-marker.nvim/jj-hl")
 
 ---@class conflict-marker.JjConflict
 ---@field bufnr integer
+---@field type "jj"
 local JjConflict = {}
 M.JjConflict = JjConflict
 
@@ -33,6 +34,7 @@ function JjConflict:new(bufnr)
     ---@type conflict-marker.JjConflict
     local obj = {
         bufnr = bufnr,
+        type = "jj",
     }
     setmetatable(obj, { __index = self })
 
@@ -180,8 +182,17 @@ function JjConflict:refresh_hl_all()
     vim.fn.setpos(".", cursor)
 end
 
-function JjConflict:init()
-    self:refresh_hl_all()
+---@class conflict-marker.JjConflictInitOpts
+---@field highlights boolean
+
+---@param opts? conflict-marker.JjConflictInitOpts
+function JjConflict:init(opts)
+    opts = opts or { highlights = true }
+
+    if opts.highlights then
+        self:refresh_hl_all()
+    end
+
     self:setup_navigation_keymaps()
 
     local choice_map = {

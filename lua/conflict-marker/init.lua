@@ -19,11 +19,12 @@ local HL_CONFLICT_BASE = "ConflictBase"
 
 local NS_HL = vim.api.nvim_create_namespace("conflict-marker.nvim/hl")
 
+---@alias conflict-marker.ConflictType "git" | "jj"
 ---@alias conflict-marker.AnyConflict conflict-marker.Conflict | conflict-marker.JjConflict
 
 ---@class conflict-marker.Config
----@field on_attach fun(arg: conflict-marker.AnyConflict)
----@field highlights boolean
+---@field on_attach fun(conflict: conflict-marker.AnyConflict) Called when a conflict is detected. Use `conflict.type` to differentiate between "git" and "jj" conflicts.
+---@field highlights boolean Enable syntax highlighting for conflict markers
 M.config = {
     highlights = true,
     on_attach = function() end,
@@ -31,6 +32,7 @@ M.config = {
 
 ---@class conflict-marker.Conflict
 ---@field bufnr integer
+---@field type "git"
 local Conflict = {}
 
 ---@param bufnr integer
@@ -39,6 +41,7 @@ function Conflict:new(bufnr)
     ---@type conflict-marker.Conflict
     local obj = {
         bufnr = bufnr,
+        type = "git",
     }
     setmetatable(obj, { __index = self })
 
@@ -512,7 +515,7 @@ function M.setup(config)
         -- Check for Jujutsu conflict first (has %%%%%%% marker)
         if jj.is_jj_conflict(bufnr) then
             local c = jj.JjConflict:new(bufnr)
-            c:init()
+            c:init({ highlights = M.config.highlights })
             M.config.on_attach(c)
             return
         end
