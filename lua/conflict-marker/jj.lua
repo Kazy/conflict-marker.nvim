@@ -182,6 +182,7 @@ end
 
 function JjConflict:init()
     self:refresh_hl_all()
+    self:setup_navigation_keymaps()
 
     local choice_map = {
         both = function()
@@ -668,6 +669,68 @@ function JjConflict:start_preview()
     state:start()
 
     return true
+end
+
+--- Go to next conflict start marker
+---@return boolean success
+function JjConflict:goto_next_conflict()
+    local pos = 0
+    self:in_buf(function()
+        pos = vim.fn.search(CONFLICT_START, "W")
+    end)
+    return pos > 0
+end
+
+--- Go to previous conflict start marker
+---@return boolean success
+function JjConflict:goto_prev_conflict()
+    local pos = 0
+    self:in_buf(function()
+        pos = vim.fn.search(CONFLICT_START, "bW")
+    end)
+    return pos > 0
+end
+
+--- Go to next section marker within conflict (%, +)
+---@return boolean success
+function JjConflict:goto_next_section()
+    local pos = 0
+    self:in_buf(function()
+        -- Search for diff or snapshot marker
+        pos = vim.fn.search("^%%%%%%%\\|^+++++++", "W")
+    end)
+    return pos > 0
+end
+
+--- Go to previous section marker within conflict (%, +)
+---@return boolean success
+function JjConflict:goto_prev_section()
+    local pos = 0
+    self:in_buf(function()
+        pos = vim.fn.search("^%%%%%%%\\|^+++++++", "bW")
+    end)
+    return pos > 0
+end
+
+--- Setup buffer-local keymaps for conflict navigation
+function JjConflict:setup_navigation_keymaps()
+    local opts = { buffer = self.bufnr, silent = true }
+
+    vim.keymap.set("n", "]x", function()
+        self:goto_next_conflict()
+    end, opts)
+
+    vim.keymap.set("n", "[x", function()
+        self:goto_prev_conflict()
+    end, opts)
+
+    vim.keymap.set("n", "]c", function()
+        self:goto_next_section()
+    end, opts)
+
+    vim.keymap.set("n", "[c", function()
+        self:goto_prev_section()
+    end, opts)
 end
 
 --- Check if the buffer contains a Jujutsu conflict

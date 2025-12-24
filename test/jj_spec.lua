@@ -1354,6 +1354,177 @@ describe("jujutsu", function()
                 -- After undo, should go back to original conflict
                 assert.is_same(lines, result.after_undo)
             end)
+
+        end)
+    end)
+
+    describe("navigation", function()
+        it("]x moves cursor to next conflict", function()
+            lines = {
+                [[some code]],
+                [[<<<<<<< Conflict 1 of 2]],
+                [[%%%%%%% Changes]],
+                [[ first]],
+                [[+++++++ Contents]],
+                [[FIRST]],
+                [[>>>>>>> Conflict 1 of 2 ends]],
+                [[middle code]],
+                [[<<<<<<< Conflict 2 of 2]],
+                [[%%%%%%% Changes]],
+                [[ second]],
+                [[+++++++ Contents]],
+                [[SECOND]],
+                [[>>>>>>> Conflict 2 of 2 ends]],
+                [[end code]],
+            }
+
+            local result = exec_lua(
+                [[
+                    local lines = ({...})[1]
+                    vim.api.nvim_buf_set_lines(0, 0, -1, true, lines)
+                    vim.cmd("doautocmd BufReadPost")
+
+                    -- Start at first conflict
+                    vim.api.nvim_win_set_cursor(0, { 2, 0 })
+
+                    -- Move to next conflict with ]x
+                    vim.api.nvim_feedkeys("]x", "x", false)
+                    local cursor_after = vim.api.nvim_win_get_cursor(0)
+
+                    return {
+                        cursor_line = cursor_after[1],
+                    }
+                ]],
+                lines
+            )
+
+            -- Should be at the start of second conflict (line 9)
+            assert.equals(9, result.cursor_line)
+        end)
+
+        it("[x moves cursor to previous conflict", function()
+            lines = {
+                [[some code]],
+                [[<<<<<<< Conflict 1 of 2]],
+                [[%%%%%%% Changes]],
+                [[ first]],
+                [[+++++++ Contents]],
+                [[FIRST]],
+                [[>>>>>>> Conflict 1 of 2 ends]],
+                [[middle code]],
+                [[<<<<<<< Conflict 2 of 2]],
+                [[%%%%%%% Changes]],
+                [[ second]],
+                [[+++++++ Contents]],
+                [[SECOND]],
+                [[>>>>>>> Conflict 2 of 2 ends]],
+                [[end code]],
+            }
+
+            local result = exec_lua(
+                [[
+                    local lines = ({...})[1]
+                    vim.api.nvim_buf_set_lines(0, 0, -1, true, lines)
+                    vim.cmd("doautocmd BufReadPost")
+
+                    -- Start at second conflict
+                    vim.api.nvim_win_set_cursor(0, { 9, 0 })
+
+                    -- Move to previous conflict with [x
+                    vim.api.nvim_feedkeys("[x", "x", false)
+                    local cursor_after = vim.api.nvim_win_get_cursor(0)
+
+                    return {
+                        cursor_line = cursor_after[1],
+                    }
+                ]],
+                lines
+            )
+
+            -- Should be at the start of first conflict (line 2)
+            assert.equals(2, result.cursor_line)
+        end)
+
+        it("]c moves cursor to next section within conflict", function()
+            lines = {
+                [[<<<<<<< Conflict 1 of 1]],
+                [[%%%%%%% Changes from base to side #1]],
+                [[ apple]],
+                [[+++++++ Contents of side #2]],
+                [[APPLE]],
+                [[>>>>>>> Conflict 1 of 1 ends]],
+            }
+
+            local result = exec_lua(
+                [[
+                    local lines = ({...})[1]
+                    vim.api.nvim_buf_set_lines(0, 0, -1, true, lines)
+                    vim.cmd("doautocmd BufReadPost")
+
+                    -- Start at beginning (<<<<<<< line)
+                    vim.api.nvim_win_set_cursor(0, { 1, 0 })
+
+                    -- Move to next section with ]c
+                    vim.api.nvim_feedkeys("]c", "x", false)
+                    local cursor1 = vim.api.nvim_win_get_cursor(0)[1]
+
+                    -- Move to next section again
+                    vim.api.nvim_feedkeys("]c", "x", false)
+                    local cursor2 = vim.api.nvim_win_get_cursor(0)[1]
+
+                    return {
+                        cursor1 = cursor1,
+                        cursor2 = cursor2,
+                    }
+                ]],
+                lines
+            )
+
+            -- First ]c should go to %%%%%%% line (line 2)
+            assert.equals(2, result.cursor1)
+            -- Second ]c should go to +++++++ line (line 4)
+            assert.equals(4, result.cursor2)
+        end)
+
+        it("[c moves cursor to previous section within conflict", function()
+            lines = {
+                [[<<<<<<< Conflict 1 of 1]],
+                [[%%%%%%% Changes from base to side #1]],
+                [[ apple]],
+                [[+++++++ Contents of side #2]],
+                [[APPLE]],
+                [[>>>>>>> Conflict 1 of 1 ends]],
+            }
+
+            local result = exec_lua(
+                [[
+                    local lines = ({...})[1]
+                    vim.api.nvim_buf_set_lines(0, 0, -1, true, lines)
+                    vim.cmd("doautocmd BufReadPost")
+
+                    -- Start at end (>>>>>>> line)
+                    vim.api.nvim_win_set_cursor(0, { 6, 0 })
+
+                    -- Move to previous section with [c
+                    vim.api.nvim_feedkeys("[c", "x", false)
+                    local cursor1 = vim.api.nvim_win_get_cursor(0)[1]
+
+                    -- Move to previous section again
+                    vim.api.nvim_feedkeys("[c", "x", false)
+                    local cursor2 = vim.api.nvim_win_get_cursor(0)[1]
+
+                    return {
+                        cursor1 = cursor1,
+                        cursor2 = cursor2,
+                    }
+                ]],
+                lines
+            )
+
+            -- First [c should go to +++++++ line (line 4)
+            assert.equals(4, result.cursor1)
+            -- Second [c should go to %%%%%%% line (line 2)
+            assert.equals(2, result.cursor2)
         end)
     end)
 end)

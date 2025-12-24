@@ -27,6 +27,7 @@ local HL_DESCRIPTION = "ConflictPreviewDescription"
 local HL_REGION = "ConflictPreviewRegion"
 
 -- Keymap definitions for preview mode
+-- Note: Navigation keymaps ([x, ]x, [c, ]c) are set up globally in jj.lua
 local PREVIEW_KEYMAPS = {
     { key = "h", action = "prev" },
     { key = "l", action = "next" },
