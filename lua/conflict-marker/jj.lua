@@ -339,25 +339,65 @@ function JjConflict:choose_side2()
 end
 
 function JjConflict:choose_both()
-    local conflict_start, conflict_end, diff_marker, snapshot_marker = self:find_conflict_markers()
-    if not conflict_start or not conflict_end or not diff_marker or not snapshot_marker then
+    local snapshots, conflict_start, conflict_end, is_snapshot_style = self:find_all_snapshots()
+
+    if not conflict_start or not conflict_end then
         return
     end
 
-    -- Reconstruct side 1 from diff
-    local diff_lines = vim.api.nvim_buf_get_lines(self.bufnr, diff_marker, snapshot_marker - 1, false)
-    local side1 = {}
-    for _, line in ipairs(diff_lines) do
-        local first_char = line:sub(1, 1)
-        if first_char == " " then
-            table.insert(side1, line:sub(2))
-        elseif first_char == "+" then
-            table.insert(side1, line:sub(2))
+    -- For snapshot-style conflicts (has ------- base), combine all snapshots
+    if is_snapshot_style then
+        local result = {}
+        for _, snapshot in ipairs(snapshots) do
+            local content = vim.api.nvim_buf_get_lines(self.bufnr, snapshot.start_line - 1, snapshot.end_line - 1, false)
+            vim.list_extend(result, content)
         end
+        vim.api.nvim_buf_set_lines(self.bufnr, conflict_start - 1, conflict_end, false, result)
+        return
     end
 
-    -- Get side 2 (snapshot content)
-    local side2 = vim.api.nvim_buf_get_lines(self.bufnr, snapshot_marker, conflict_end - 1, false)
+    -- For diff-style conflicts
+    local _, _, diff_marker, snapshot_marker = self:find_conflict_markers()
+    if not diff_marker or not snapshot_marker then
+        return
+    end
+
+    local side1 = {}
+    local side2 = {}
+
+    -- Check if snapshot comes before diff (rebase case) or after (simple case)
+    if snapshot_marker < diff_marker then
+        -- Snapshot first, diffs after (rebase case)
+        -- side1 = snapshot content (from snapshot_marker to diff_marker)
+        side1 = vim.api.nvim_buf_get_lines(self.bufnr, snapshot_marker, diff_marker - 1, false)
+
+        -- side2 = reconstructed from all diffs (context + added lines, skip markers and removed)
+        local all_lines = vim.api.nvim_buf_get_lines(self.bufnr, diff_marker, conflict_end - 1, false)
+        for _, line in ipairs(all_lines) do
+            local first_char = line:sub(1, 1)
+            if first_char == " " then
+                table.insert(side2, line:sub(2))
+            elseif first_char == "+" and not line:match("^%+%+%+%+%+%+%+") then
+                table.insert(side2, line:sub(2))
+            end
+            -- Skip: -, %, \ (markers and removed lines)
+        end
+    else
+        -- Diff first, snapshot after (simple case)
+        -- Reconstruct side 1 from diff
+        local diff_lines = vim.api.nvim_buf_get_lines(self.bufnr, diff_marker, snapshot_marker - 1, false)
+        for _, line in ipairs(diff_lines) do
+            local first_char = line:sub(1, 1)
+            if first_char == " " then
+                table.insert(side1, line:sub(2))
+            elseif first_char == "+" and not line:match("^%+%+%+%+%+%+%+") then
+                table.insert(side1, line:sub(2))
+            end
+        end
+
+        -- side2 = snapshot content
+        side2 = vim.api.nvim_buf_get_lines(self.bufnr, snapshot_marker, conflict_end - 1, false)
+    end
 
     -- Combine both sides
     local result = vim.list_extend(side1, side2)

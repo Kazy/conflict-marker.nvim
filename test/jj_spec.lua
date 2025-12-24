@@ -451,6 +451,42 @@ describe("jujutsu", function()
             }, result)
         end)
 
+        it("Conflict both with snapshot first and multiple diffs excludes marker lines", function()
+            lines = {
+                [[<<<<<<< conflict 1 of 1]],
+                [[+++++++ abc123 "rebased commit"]],
+                [[    content line 1]],
+                [[    content line 2]],
+                [[%%%%%%% diff from: parent1]],
+                [[\\\\\\\\        to: child1]],
+                [[     context line]],
+                [[+    added line]],
+                [[%%%%%%% diff from: parent2]],
+                [[\\\\\\\\        to: child2]],
+                [[     another context]],
+                [[-    removed line]],
+                [[+    another added]],
+                [[>>>>>>> conflict 1 of 1 ends]],
+            }
+
+            local result = exec_lua(
+                [[
+                    local lines = ({...})[1]
+                    vim.api.nvim_buf_set_lines(0, 0, -1, true, lines)
+                    vim.cmd("doautocmd BufReadPost")
+                    vim.cmd("Conflict both")
+                    return vim.api.nvim_buf_get_lines(0, 0, -1, true)
+                ]],
+                lines
+            )
+
+            -- Should NOT contain %%%%%%% or \\\\\\\\ marker lines
+            for _, line in ipairs(result) do
+                assert.is_false(line:match("^%%%%%%%%%%%%%%") ~= nil, "Should not contain %%%%%%% marker")
+                assert.is_false(line:match("^\\\\\\\\\\\\\\") ~= nil, "Should not contain \\\\\\\\ marker")
+            end
+        end)
+
         it("Conflict none removes entire conflict block", function()
             lines = {
                 [[<<<<<<< Conflict 1 of 1]],
