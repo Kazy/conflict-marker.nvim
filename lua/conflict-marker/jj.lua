@@ -1,4 +1,5 @@
 local utils = require("conflict-marker.utils")
+local preview = require("conflict-marker.preview")
 
 local M = {}
 
@@ -192,6 +193,9 @@ function JjConflict:init()
         current = function()
             self:choose_current()
         end,
+        preview = function()
+            self:start_preview()
+        end,
     }
 
     vim.api.nvim_buf_create_user_command(self.bufnr, "Conflict", function(ev)
@@ -211,7 +215,7 @@ function JjConflict:init()
         local choice = choice_map[arg]
         if not choice then
             vim.notify(
-                string.format("Unknown command: %s (available: side1, side2, sideN, both, none, current)", arg),
+                string.format("Unknown command: %s (available: side1, side2, sideN, both, none, current, preview)", arg),
                 vim.log.levels.ERROR
             )
             return
@@ -523,6 +527,147 @@ function JjConflict:choose_current()
     -- If cursor is on start marker or end marker, inform user
     vim.notify("Cursor is not in a resolvable section (move to diff or snapshot content)", vim.log.levels.INFO)
     return false
+end
+
+--- Parse the description from a conflict marker line
+--- Extracts text after the 7-character prefix (e.g., "+++++++ abc123 desc" -> "abc123 desc")
+---@param line string The marker line
+---@return string description Empty string if no description
+function JjConflict:parse_marker_description(line)
+    -- Markers are 7 characters followed by optional space and description
+    -- e.g., "+++++++ Contents of side #2"
+    -- e.g., "%%%%%%% Changes from base to side #1"
+    local desc = line:match("^.......%s*(.*)$")
+    return desc or ""
+end
+
+--- Generate preview options for the current conflict
+---@return conflict-marker.PreviewOption[]|nil options
+---@return integer|nil conflict_start 1-indexed
+---@return integer|nil conflict_end 1-indexed
+---@return string[]|nil original_lines
+function JjConflict:generate_preview_options()
+    local snapshots, conflict_start, conflict_end, is_snapshot_style = self:find_all_snapshots()
+
+    if not conflict_start or not conflict_end then
+        return nil, nil, nil, nil
+    end
+
+    local original_lines = vim.api.nvim_buf_get_lines(self.bufnr, conflict_start - 1, conflict_end, false)
+    local options = {}
+
+    if is_snapshot_style then
+        -- Snapshot-style: each +++++++ is a side
+        for i, snapshot in ipairs(snapshots) do
+            local content = vim.api.nvim_buf_get_lines(self.bufnr, snapshot.start_line - 1, snapshot.end_line - 1, false)
+            -- Get marker line for description
+            local marker_line = vim.api.nvim_buf_get_lines(self.bufnr, snapshot.start_line - 2, snapshot.start_line - 1, false)[1]
+            local desc = self:parse_marker_description(marker_line or "")
+            table.insert(options, {
+                name = "side" .. i,
+                content = content,
+                description = desc ~= "" and desc or ("Side " .. i),
+            })
+        end
+
+        -- Add "both" option
+        local both_content = {}
+        for _, snapshot in ipairs(snapshots) do
+            local content = vim.api.nvim_buf_get_lines(self.bufnr, snapshot.start_line - 1, snapshot.end_line - 1, false)
+            vim.list_extend(both_content, content)
+        end
+        table.insert(options, {
+            name = "both",
+            content = both_content,
+            description = "Keep all sides",
+        })
+    else
+        -- Diff-style: diff=side1 or side2 based on order
+        local _, _, diff_marker, snapshot_marker = self:find_conflict_markers()
+        if not diff_marker or not snapshot_marker then
+            return nil, nil, nil, nil
+        end
+
+        local snapshot_content, diff_content = self:get_both_contents(snapshot_marker, diff_marker, conflict_end)
+
+        -- Get descriptions from markers
+        local diff_marker_line = vim.api.nvim_buf_get_lines(self.bufnr, diff_marker - 1, diff_marker, false)[1]
+        local snapshot_marker_line = vim.api.nvim_buf_get_lines(self.bufnr, snapshot_marker - 1, snapshot_marker, false)[1]
+        local diff_desc = self:parse_marker_description(diff_marker_line or "")
+        local snapshot_desc = self:parse_marker_description(snapshot_marker_line or "")
+
+        -- Determine order based on which marker comes first
+        if snapshot_marker < diff_marker then
+            table.insert(options, {
+                name = "side1",
+                content = snapshot_content,
+                description = snapshot_desc ~= "" and snapshot_desc or "Side 1 (snapshot)",
+            })
+            table.insert(options, {
+                name = "side2",
+                content = diff_content,
+                description = diff_desc ~= "" and diff_desc or "Side 2 (diff)",
+            })
+        else
+            table.insert(options, {
+                name = "side1",
+                content = diff_content,
+                description = diff_desc ~= "" and diff_desc or "Side 1 (diff)",
+            })
+            table.insert(options, {
+                name = "side2",
+                content = snapshot_content,
+                description = snapshot_desc ~= "" and snapshot_desc or "Side 2 (snapshot)",
+            })
+        end
+
+        -- Add "both" option
+        local both_content
+        if snapshot_marker < diff_marker then
+            both_content = vim.list_extend(vim.list_slice(snapshot_content), diff_content)
+        else
+            both_content = vim.list_extend(vim.list_slice(diff_content), snapshot_content)
+        end
+        table.insert(options, {
+            name = "both",
+            content = both_content,
+            description = "Keep both sides",
+        })
+    end
+
+    -- Add "none" option (remove everything)
+    table.insert(options, {
+        name = "none",
+        content = {},
+        description = "Remove conflict block",
+    })
+
+    return options, conflict_start, conflict_end, original_lines
+end
+
+--- Start interactive preview mode for conflict resolution
+---@return boolean success
+function JjConflict:start_preview()
+    local options, conflict_start, conflict_end, original_lines = self:generate_preview_options()
+
+    if not options or not conflict_start or not conflict_end or not original_lines then
+        vim.notify("No conflict found under cursor", vim.log.levels.WARN)
+        return false
+    end
+
+    local state = preview.PreviewState:new({
+        bufnr = self.bufnr,
+        conflict_start = conflict_start,
+        conflict_end = conflict_end,
+        original_lines = original_lines,
+        options = options,
+        jj_conflict = self,
+    })
+
+    -- Start the preview mode (applies first option, creates UI, sets up keymaps)
+    state:start()
+
+    return true
 end
 
 --- Check if the buffer contains a Jujutsu conflict

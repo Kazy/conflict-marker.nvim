@@ -488,6 +488,25 @@ function M.setup(config)
         fg = "Gray",
     })
 
+    -- Preview popup highlights
+    vim.api.nvim_set_hl(0, "ConflictPreviewSelected", {
+        default = true,
+        bold = true,
+        reverse = true,
+    })
+    vim.api.nvim_set_hl(0, "ConflictPreviewOption", {
+        default = true,
+        fg = "Gray",
+    })
+    vim.api.nvim_set_hl(0, "ConflictPreviewDescription", {
+        default = true,
+        italic = true,
+    })
+    vim.api.nvim_set_hl(0, "ConflictPreviewRegion", {
+        default = true,
+        bg = "#1a3a1a",
+    })
+
     ---@param bufnr integer
     local function check_file(bufnr)
         -- Check for Jujutsu conflict first (has %%%%%%% marker)

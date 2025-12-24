@@ -812,4 +812,548 @@ describe("jujutsu", function()
             }, result_side2)
         end)
     end)
+
+    describe("preview", function()
+        describe("parse_marker_description", function()
+            it("extracts description from snapshot marker", function()
+                local result = exec_lua([[
+                    local jj = require("conflict-marker.jj")
+                    local conflict = jj.JjConflict:new(0)
+                    return conflict:parse_marker_description("+++++++ Contents of side #2")
+                ]])
+
+                assert.equals("Contents of side #2", result)
+            end)
+
+            it("extracts description from diff marker", function()
+                local result = exec_lua([[
+                    local jj = require("conflict-marker.jj")
+                    local conflict = jj.JjConflict:new(0)
+                    return conflict:parse_marker_description("%%%%%%% Changes from base to side #1")
+                ]])
+
+                assert.equals("Changes from base to side #1", result)
+            end)
+
+            it("handles marker with no description", function()
+                local result = exec_lua([[
+                    local jj = require("conflict-marker.jj")
+                    local conflict = jj.JjConflict:new(0)
+                    return conflict:parse_marker_description("+++++++")
+                ]])
+
+                assert.equals("", result)
+            end)
+
+            it("handles marker with only whitespace after", function()
+                local result = exec_lua([[
+                    local jj = require("conflict-marker.jj")
+                    local conflict = jj.JjConflict:new(0)
+                    return conflict:parse_marker_description("+++++++   ")
+                ]])
+
+                assert.equals("", result)
+            end)
+        end)
+
+        describe("generate_preview_options", function()
+            it("generates options for diff-style conflict", function()
+                lines = {
+                    [[<<<<<<< Conflict 1 of 1]],
+                    [[%%%%%%% Changes from base to side #1]],
+                    [[ apple]],
+                    [[-grape]],
+                    [[+grapefruit]],
+                    [[ orange]],
+                    [[+++++++ Contents of side #2]],
+                    [[APPLE]],
+                    [[GRAPE]],
+                    [[ORANGE]],
+                    [[>>>>>>> Conflict 1 of 1 ends]],
+                }
+
+                local result = exec_lua(
+                    [[
+                        local lines = ({...})[1]
+                        vim.api.nvim_buf_set_lines(0, 0, -1, true, lines)
+                        vim.cmd("doautocmd BufReadPost")
+
+                        local jj = require("conflict-marker.jj")
+                        local conflict = jj.JjConflict:new(0)
+                        local options, conflict_start, conflict_end, original_lines = conflict:generate_preview_options()
+
+                        return {
+                            num_options = #options,
+                            option_names = vim.tbl_map(function(o) return o.name end, options),
+                            side1_content = options[1].content,
+                            side2_content = options[2].content,
+                            side1_desc = options[1].description,
+                            side2_desc = options[2].description,
+                            conflict_start = conflict_start,
+                            conflict_end = conflict_end,
+                            original_line_count = #original_lines,
+                        }
+                    ]],
+                    lines
+                )
+
+                assert.equals(4, result.num_options) -- side1, side2, both, none
+                assert.is_same({ "side1", "side2", "both", "none" }, result.option_names)
+                assert.is_same({ "apple", "grapefruit", "orange" }, result.side1_content)
+                assert.is_same({ "APPLE", "GRAPE", "ORANGE" }, result.side2_content)
+                assert.equals("Changes from base to side #1", result.side1_desc)
+                assert.equals("Contents of side #2", result.side2_desc)
+                assert.equals(1, result.conflict_start)
+                assert.equals(11, result.conflict_end)
+                assert.equals(11, result.original_line_count)
+            end)
+
+            it("generates options for snapshot-style conflict", function()
+                lines = {
+                    [[<<<<<<< conflict 1 of 1]],
+                    [[+++++++ side A]],
+                    [[content from A]],
+                    [[------- base]],
+                    [[base content]],
+                    [[+++++++ side B]],
+                    [[content from B]],
+                    [[>>>>>>> conflict 1 of 1 ends]],
+                }
+
+                local result = exec_lua(
+                    [[
+                        local lines = ({...})[1]
+                        vim.api.nvim_buf_set_lines(0, 0, -1, true, lines)
+                        vim.cmd("doautocmd BufReadPost")
+
+                        local jj = require("conflict-marker.jj")
+                        local conflict = jj.JjConflict:new(0)
+                        local options = conflict:generate_preview_options()
+
+                        return {
+                            num_options = #options,
+                            option_names = vim.tbl_map(function(o) return o.name end, options),
+                            side1_content = options[1].content,
+                            side2_content = options[2].content,
+                            side1_desc = options[1].description,
+                            side2_desc = options[2].description,
+                            both_content = options[3].content,
+                        }
+                    ]],
+                    lines
+                )
+
+                assert.equals(4, result.num_options) -- side1, side2, both, none
+                assert.is_same({ "side1", "side2", "both", "none" }, result.option_names)
+                assert.is_same({ "content from A" }, result.side1_content)
+                assert.is_same({ "content from B" }, result.side2_content)
+                assert.equals("side A", result.side1_desc)
+                assert.equals("side B", result.side2_desc)
+                assert.is_same({ "content from A", "content from B" }, result.both_content)
+            end)
+
+            it("returns nil when no conflict under cursor", function()
+                lines = {
+                    [[normal line 1]],
+                    [[normal line 2]],
+                }
+
+                local result = exec_lua(
+                    [[
+                        local lines = ({...})[1]
+                        vim.api.nvim_buf_set_lines(0, 0, -1, true, lines)
+
+                        local jj = require("conflict-marker.jj")
+                        local conflict = jj.JjConflict:new(0)
+                        local options = conflict:generate_preview_options()
+
+                        return options == nil
+                    ]],
+                    lines
+                )
+
+                assert.is_true(result)
+            end)
+        end)
+
+        describe("start_preview", function()
+            it("starts preview and creates virtual lines UI", function()
+                lines = {
+                    [[<<<<<<< Conflict 1 of 1]],
+                    [[%%%%%%% Changes from base to side #1]],
+                    [[ apple]],
+                    [[+++++++ Contents of side #2]],
+                    [[APPLE]],
+                    [[>>>>>>> Conflict 1 of 1 ends]],
+                }
+
+                local result = exec_lua(
+                    [[
+                        local lines = ({...})[1]
+                        vim.api.nvim_buf_set_lines(0, 0, -1, true, lines)
+                        vim.cmd("doautocmd BufReadPost")
+                        vim.cmd("Conflict preview")
+
+                        -- Check for virtual text extmarks (our new UI)
+                        local ns = vim.api.nvim_get_namespaces()["conflict-marker.nvim/preview"]
+                        local extmarks = vim.api.nvim_buf_get_extmarks(0, ns, 0, -1, { details = true })
+
+                        local has_virt_lines = false
+                        for _, mark in ipairs(extmarks) do
+                            local details = mark[4]
+                            if details.virt_lines then
+                                has_virt_lines = true
+                                break
+                            end
+                        end
+
+                        return {
+                            has_virt_lines = has_virt_lines,
+                        }
+                    ]],
+                    lines
+                )
+
+                assert.is_true(result.has_virt_lines, "Preview should create virtual lines UI")
+            end)
+
+            it("navigation cycles through options", function()
+                lines = {
+                    [[<<<<<<< Conflict 1 of 1]],
+                    [[%%%%%%% Changes from base to side #1]],
+                    [[ apple]],
+                    [[+++++++ Contents of side #2]],
+                    [[APPLE]],
+                    [[>>>>>>> Conflict 1 of 1 ends]],
+                }
+
+                local result = exec_lua(
+                    [[
+                        local lines = ({...})[1]
+                        vim.api.nvim_buf_set_lines(0, 0, -1, true, lines)
+                        vim.cmd("doautocmd BufReadPost")
+                        vim.cmd("Conflict preview")
+
+                        -- Get initial buffer content (side1)
+                        local initial = vim.api.nvim_buf_get_lines(0, 0, -1, true)
+
+                        -- Navigate to next (side2)
+                        vim.api.nvim_feedkeys("l", "x", false)
+                        local after_nav = vim.api.nvim_buf_get_lines(0, 0, -1, true)
+
+                        return {
+                            initial = initial,
+                            after_nav = after_nav,
+                        }
+                    ]],
+                    lines
+                )
+
+                -- Initial shows side1 content
+                assert.is_same({ "apple" }, result.initial)
+                -- After navigation shows side2 content
+                assert.is_same({ "APPLE" }, result.after_nav)
+            end)
+
+            it("confirm keeps current selection", function()
+                lines = {
+                    [[<<<<<<< Conflict 1 of 1]],
+                    [[%%%%%%% Changes from base to side #1]],
+                    [[ apple]],
+                    [[+++++++ Contents of side #2]],
+                    [[APPLE]],
+                    [[>>>>>>> Conflict 1 of 1 ends]],
+                }
+
+                local result = exec_lua(
+                    [[
+                        local lines = ({...})[1]
+                        vim.api.nvim_buf_set_lines(0, 0, -1, true, lines)
+                        vim.cmd("doautocmd BufReadPost")
+                        vim.cmd("Conflict preview")
+
+                        -- Navigate to side2
+                        vim.api.nvim_feedkeys("l", "x", false)
+                        -- Confirm with Enter
+                        vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<CR>", true, false, true), "x", false)
+
+                        -- Check that float is closed
+                        local wins = vim.api.nvim_list_wins()
+                        local has_float = false
+                        for _, win in ipairs(wins) do
+                            local config = vim.api.nvim_win_get_config(win)
+                            if config.relative ~= "" then
+                                has_float = true
+                                break
+                            end
+                        end
+
+                        return {
+                            content = vim.api.nvim_buf_get_lines(0, 0, -1, true),
+                            has_float = has_float,
+                        }
+                    ]],
+                    lines
+                )
+
+                assert.is_same({ "APPLE" }, result.content)
+                assert.is_false(result.has_float, "Popup should be closed after confirm")
+            end)
+
+            it("cancel restores original content", function()
+                lines = {
+                    [[<<<<<<< Conflict 1 of 1]],
+                    [[%%%%%%% Changes from base to side #1]],
+                    [[ apple]],
+                    [[+++++++ Contents of side #2]],
+                    [[APPLE]],
+                    [[>>>>>>> Conflict 1 of 1 ends]],
+                }
+
+                local result = exec_lua(
+                    [[
+                        local lines = ({...})[1]
+                        vim.api.nvim_buf_set_lines(0, 0, -1, true, lines)
+                        vim.cmd("doautocmd BufReadPost")
+                        vim.cmd("Conflict preview")
+
+                        -- Navigate to side2 (changes buffer)
+                        vim.api.nvim_feedkeys("l", "x", false)
+                        -- Cancel with Esc
+                        vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<Esc>", true, false, true), "x", false)
+
+                        -- Check that float is closed
+                        local wins = vim.api.nvim_list_wins()
+                        local has_float = false
+                        for _, win in ipairs(wins) do
+                            local config = vim.api.nvim_win_get_config(win)
+                            if config.relative ~= "" then
+                                has_float = true
+                                break
+                            end
+                        end
+
+                        return {
+                            content = vim.api.nvim_buf_get_lines(0, 0, -1, true),
+                            has_float = has_float,
+                        }
+                    ]],
+                    lines
+                )
+
+                -- Original content should be restored
+                assert.is_same(lines, result.content)
+                assert.is_false(result.has_float, "Popup should be closed after cancel")
+            end)
+
+            it("cancel restores JJ highlighting and buffer state", function()
+                lines = {
+                    [[<<<<<<< Conflict 1 of 1]],
+                    [[%%%%%%% Changes from base to side #1]],
+                    [[ apple]],
+                    [[+++++++ Contents of side #2]],
+                    [[APPLE]],
+                    [[>>>>>>> Conflict 1 of 1 ends]],
+                }
+
+                local result = exec_lua(
+                    [[
+                        local lines = ({...})[1]
+                        vim.api.nvim_buf_set_lines(0, 0, -1, true, lines)
+                        vim.cmd("doautocmd BufReadPost")
+
+                        -- Mark buffer as unmodified (simulating a saved file)
+                        vim.bo.modified = false
+
+                        vim.cmd("Conflict preview")
+
+                        -- Navigate to side2 (changes buffer)
+                        vim.api.nvim_feedkeys("l", "x", false)
+                        -- Cancel with Esc
+                        vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<Esc>", true, false, true), "x", false)
+
+                        -- Check JJ highlighting is restored
+                        local ns = vim.api.nvim_get_namespaces()["conflict-marker.nvim/jj-hl"]
+                        local extmarks = vim.api.nvim_buf_get_extmarks(0, ns, 0, -1, { details = true })
+
+                        local has_start_marker_hl = false
+                        local has_diff_marker_hl = false
+                        for _, mark in ipairs(extmarks) do
+                            local details = mark[4]
+                            if details.hl_group == "ConflictJjStartMarker" then
+                                has_start_marker_hl = true
+                            elseif details.hl_group == "ConflictJjDiffMarker" then
+                                has_diff_marker_hl = true
+                            end
+                        end
+
+                        return {
+                            has_start_marker_hl = has_start_marker_hl,
+                            has_diff_marker_hl = has_diff_marker_hl,
+                            is_modified = vim.bo.modified,
+                        }
+                    ]],
+                    lines
+                )
+
+                assert.is_true(result.has_start_marker_hl, "JJ start marker highlighting should be restored")
+                assert.is_true(result.has_diff_marker_hl, "JJ diff marker highlighting should be restored")
+                assert.is_false(result.is_modified, "Buffer should not be modified after cancel")
+            end)
+
+            it("highlights the modified region during preview", function()
+                lines = {
+                    [[<<<<<<< Conflict 1 of 1]],
+                    [[%%%%%%% Changes from base to side #1]],
+                    [[ apple]],
+                    [[+++++++ Contents of side #2]],
+                    [[APPLE]],
+                    [[>>>>>>> Conflict 1 of 1 ends]],
+                }
+
+                local result = exec_lua(
+                    [[
+                        local lines = ({...})[1]
+                        vim.api.nvim_buf_set_lines(0, 0, -1, true, lines)
+                        vim.cmd("doautocmd BufReadPost")
+                        vim.cmd("Conflict preview")
+
+                        -- Check for preview highlight on the modified region
+                        local ns = vim.api.nvim_get_namespaces()["conflict-marker.nvim/preview"]
+                        local extmarks = vim.api.nvim_buf_get_extmarks(0, ns, 0, -1, { details = true })
+
+                        -- Find if any extmark has the preview region highlight
+                        local has_region_hl = false
+                        for _, mark in ipairs(extmarks) do
+                            local details = mark[4]
+                            if details.hl_group == "ConflictPreviewRegion" then
+                                has_region_hl = true
+                                break
+                            end
+                        end
+
+                        return { has_region_hl = has_region_hl }
+                    ]],
+                    lines
+                )
+
+                assert.is_true(result.has_region_hl, "Preview should highlight the modified region")
+            end)
+
+            it("uses virtual text instead of floating window", function()
+                lines = {
+                    [[<<<<<<< Conflict 1 of 1]],
+                    [[%%%%%%% Changes from base to side #1]],
+                    [[ apple]],
+                    [[+++++++ Contents of side #2]],
+                    [[APPLE]],
+                    [[>>>>>>> Conflict 1 of 1 ends]],
+                }
+
+                local result = exec_lua(
+                    [[
+                        local lines = ({...})[1]
+                        vim.api.nvim_buf_set_lines(0, 0, -1, true, lines)
+                        vim.cmd("doautocmd BufReadPost")
+                        vim.cmd("Conflict preview")
+
+                        -- Check that NO floating window was created
+                        local wins = vim.api.nvim_list_wins()
+                        local has_float = false
+                        for _, win in ipairs(wins) do
+                            local config = vim.api.nvim_win_get_config(win)
+                            if config.relative ~= "" then
+                                has_float = true
+                                break
+                            end
+                        end
+
+                        -- Check for virtual text extmarks
+                        local ns = vim.api.nvim_get_namespaces()["conflict-marker.nvim/preview"]
+                        local extmarks = vim.api.nvim_buf_get_extmarks(0, ns, 0, -1, { details = true })
+
+                        local has_virt_lines = false
+                        for _, mark in ipairs(extmarks) do
+                            local details = mark[4]
+                            if details.virt_lines then
+                                has_virt_lines = true
+                                break
+                            end
+                        end
+
+                        return {
+                            has_float = has_float,
+                            has_virt_lines = has_virt_lines,
+                        }
+                    ]],
+                    lines
+                )
+
+                assert.is_false(result.has_float, "Should NOT use floating window")
+                assert.is_true(result.has_virt_lines, "Should use virtual lines for UI")
+            end)
+
+            it("creates single undo point for entire preview", function()
+                lines = {
+                    [[<<<<<<< Conflict 1 of 1]],
+                    [[%%%%%%% Changes from base to side #1]],
+                    [[ apple]],
+                    [[+++++++ Contents of side #2]],
+                    [[APPLE]],
+                    [[>>>>>>> Conflict 1 of 1 ends]],
+                }
+
+                local result = exec_lua(
+                    [[
+                        local lines = ({...})[1]
+                        vim.api.nvim_buf_set_lines(0, 0, -1, true, lines)
+                        vim.cmd("doautocmd BufReadPost")
+
+                        -- Get undo sequence before preview
+                        local undo_before = vim.fn.undotree().seq_cur
+
+                        vim.cmd("Conflict preview")
+
+                        -- Get undo sequence after starting preview (should be +1)
+                        local undo_after_start = vim.fn.undotree().seq_cur
+
+                        -- Navigate through options (side1 -> side2 -> both)
+                        vim.api.nvim_feedkeys("l", "x", false)
+                        local undo_after_nav1 = vim.fn.undotree().seq_cur
+
+                        vim.api.nvim_feedkeys("l", "x", false)
+                        local undo_after_nav2 = vim.fn.undotree().seq_cur
+
+                        -- Confirm with Enter
+                        vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<CR>", true, false, true), "x", false)
+
+                        local after_confirm = vim.api.nvim_buf_get_lines(0, 0, -1, true)
+                        local undo_after_confirm = vim.fn.undotree().seq_cur
+
+                        -- Undo once should restore to original conflict
+                        vim.cmd("undo")
+                        local after_undo = vim.api.nvim_buf_get_lines(0, 0, -1, true)
+
+                        return {
+                            after_confirm = after_confirm,
+                            after_undo = after_undo,
+                            undo_before = undo_before,
+                            undo_after_start = undo_after_start,
+                            undo_after_nav1 = undo_after_nav1,
+                            undo_after_nav2 = undo_after_nav2,
+                            undo_after_confirm = undo_after_confirm,
+                        }
+                    ]],
+                    lines
+                )
+
+                -- All navigations should be in the same undo block as the preview start
+                assert.equals(result.undo_after_start, result.undo_after_nav1, "Navigation 1 should not create new undo point")
+                assert.equals(result.undo_after_start, result.undo_after_nav2, "Navigation 2 should not create new undo point")
+
+                -- After undo, should go back to original conflict
+                assert.is_same(lines, result.after_undo)
+            end)
+        end)
+    end)
 end)
