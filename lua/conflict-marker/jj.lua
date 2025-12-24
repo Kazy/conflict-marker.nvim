@@ -6,6 +6,7 @@ local CONFLICT_START = "^<<<<<<<"
 local CONFLICT_END = "^>>>>>>>"
 local JJ_DIFF_MARKER = "^%%%%%%%"
 local JJ_SNAPSHOT_MARKER = "^+++++++"
+local JJ_BASE_MARKER = "^-------"
 local JJ_LABEL_CONTINUATION = "^%\\%\\%\\%\\%\\%\\%"  -- \\\\\\\ (7 backslashes)
 
 local HL_START_MARKER = "ConflictJjStartMarker"
@@ -16,6 +17,8 @@ local HL_DIFF_REMOVED = "ConflictJjDiffRemoved"
 local HL_DIFF_ADDED = "ConflictJjDiffAdded"
 local HL_SNAPSHOT_MARKER = "ConflictJjSnapshotMarker"
 local HL_SNAPSHOT = "ConflictJjSnapshot"
+local HL_BASE_MARKER = "ConflictJjBaseMarker"
+local HL_BASE = "ConflictJjBase"
 
 local NS_HL = vim.api.nvim_create_namespace("conflict-marker.nvim/jj-hl")
 
@@ -101,6 +104,9 @@ function JjConflict:refresh_hl_all()
             elseif line:match("^%+%+%+%+%+%+%+") then  -- 7 plus signs
                 self:apply_line_highlight(row, row + 1, HL_SNAPSHOT_MARKER)
                 current_section = "snapshot"
+            elseif line:match("^%-%-%-%-%-%-%-") then  -- 7 dashes (base marker)
+                self:apply_line_highlight(row, row + 1, HL_BASE_MARKER)
+                current_section = "base"
             elseif current_section == "diff" then
                 -- In diff section: highlight based on first character
                 local first_char = line:sub(1, 1)
@@ -114,6 +120,9 @@ function JjConflict:refresh_hl_all()
             elseif current_section == "snapshot" then
                 -- In snapshot section: all lines are snapshot content
                 self:apply_line_highlight(row, row + 1, HL_SNAPSHOT)
+            elseif current_section == "base" then
+                -- In base section: all lines are base content
+                self:apply_line_highlight(row, row + 1, HL_BASE)
             end
         end
     end
@@ -127,12 +136,6 @@ function JjConflict:init()
     self:refresh_hl_all()
 
     local choice_map = {
-        side1 = function()
-            self:choose_side1()
-        end,
-        side2 = function()
-            self:choose_side2()
-        end,
         both = function()
             self:choose_both()
         end,
@@ -145,7 +148,17 @@ function JjConflict:init()
     }
 
     vim.api.nvim_buf_create_user_command(self.bufnr, "Conflict", function(ev)
-        local choice = choice_map[ev.fargs[1]]
+        local arg = ev.fargs[1]
+
+        -- Check for sideN pattern
+        local side_num = arg:match("^side(%d+)$")
+        if side_num then
+            self:choose_side_n(tonumber(side_num))
+            return
+        end
+
+        -- Check static commands
+        local choice = choice_map[arg]
         if not choice then
             print("unknown command")
             return
@@ -155,11 +168,24 @@ function JjConflict:init()
     end, {
         nargs = 1,
         complete = function(query)
-            return vim.iter(vim.tbl_keys(choice_map))
+            -- Get static commands
+            local completions = vim.iter(vim.tbl_keys(choice_map))
                 :filter(function(x)
                     return x:sub(1, #query) == query
                 end)
                 :totable()
+
+            -- Add dynamic sideN completions
+            local snapshots = self:find_all_snapshots()
+            for i = 1, math.max(#snapshots, 2) do
+                local side_cmd = "side" .. i
+                if side_cmd:sub(1, #query) == query then
+                    table.insert(completions, side_cmd)
+                end
+            end
+
+            table.sort(completions)
+            return completions
         end,
     })
 end
@@ -197,42 +223,119 @@ function JjConflict:find_conflict_markers()
     return conflict_start, conflict_end, diff_marker, snapshot_marker
 end
 
-function JjConflict:choose_side1()
-    local conflict_start, conflict_end, diff_marker, snapshot_marker = self:find_conflict_markers()
-    if not conflict_start or not conflict_end or not diff_marker or not snapshot_marker then
+--- Find all snapshot sections in the current conflict
+--- Returns a list of {start_line, end_line} for each snapshot (1-indexed, end is exclusive)
+---@return table[] snapshots, integer? conflict_start, integer? conflict_end, boolean is_snapshot_style
+function JjConflict:find_all_snapshots()
+    local snapshots = {}
+    local conflict_start, conflict_end
+    local is_snapshot_style = false
+
+    self:in_buf(function()
+        conflict_start = vim.fn.search(CONFLICT_START, "bcnW")
+        if conflict_start == 0 then
+            return
+        end
+
+        conflict_end = vim.fn.search(CONFLICT_END, "cnW")
+        if conflict_end == 0 then
+            return
+        end
+
+        -- Check if this is a snapshot-style conflict (has ------- base marker)
+        vim.fn.cursor(conflict_start, 1)
+        if vim.fn.search(JJ_BASE_MARKER, "cnW", conflict_end) ~= 0 then
+            is_snapshot_style = true
+        end
+
+        -- Find all snapshot markers
+        vim.fn.cursor(conflict_start, 1)
+        while true do
+            local snapshot_start = vim.fn.search(JJ_SNAPSHOT_MARKER, "W", conflict_end)
+            if snapshot_start == 0 then
+                break
+            end
+
+            -- Find the end of this snapshot (next marker or conflict end)
+            local snapshot_end = conflict_end
+            local next_snapshot = vim.fn.search(JJ_SNAPSHOT_MARKER, "nW", conflict_end)
+            local next_diff = vim.fn.search(JJ_DIFF_MARKER, "nW", conflict_end)
+            local next_base = vim.fn.search(JJ_BASE_MARKER, "nW", conflict_end)
+
+            if next_snapshot > 0 and next_snapshot < snapshot_end then
+                snapshot_end = next_snapshot
+            end
+            if next_diff > 0 and next_diff < snapshot_end then
+                snapshot_end = next_diff
+            end
+            if next_base > 0 and next_base < snapshot_end then
+                snapshot_end = next_base
+            end
+
+            table.insert(snapshots, {
+                start_line = snapshot_start + 1,  -- Content starts after marker
+                end_line = snapshot_end,           -- Exclusive end
+            })
+        end
+    end)
+
+    return snapshots, conflict_start, conflict_end, is_snapshot_style
+end
+
+--- Choose the Nth snapshot section in the conflict
+---@param n integer The snapshot number (1-indexed)
+function JjConflict:choose_side_n(n)
+    local snapshots, conflict_start, conflict_end, is_snapshot_style = self:find_all_snapshots()
+
+    if not conflict_start or not conflict_end then
         return
     end
 
-    -- Reconstruct side 1 from diff: context lines + added lines, skip removed lines
-    local diff_lines = vim.api.nvim_buf_get_lines(self.bufnr, diff_marker, snapshot_marker - 1, false)
-    local result = {}
-    for _, line in ipairs(diff_lines) do
-        local first_char = line:sub(1, 1)
-        if first_char == " " then
-            -- Context line: keep content after the space
-            table.insert(result, line:sub(2))
-        elseif first_char == "+" then
-            -- Added line: keep content after the +
-            table.insert(result, line:sub(2))
+    -- For snapshot-style conflicts, directly select the Nth snapshot
+    if is_snapshot_style then
+        if n > #snapshots or n < 1 then
+            return  -- Invalid side number
         end
-        -- Removed lines (starting with -) are skipped
+
+        local snapshot = snapshots[n]
+        local content = vim.api.nvim_buf_get_lines(self.bufnr, snapshot.start_line - 1, snapshot.end_line - 1, false)
+        vim.api.nvim_buf_set_lines(self.bufnr, conflict_start - 1, conflict_end, false, content)
+        return
     end
 
-    -- Replace the entire conflict block with the result
-    vim.api.nvim_buf_set_lines(self.bufnr, conflict_start - 1, conflict_end, false, result)
+    -- For diff-style conflicts, fall back to original behavior
+    local _, _, diff_marker, snapshot_marker = self:find_conflict_markers()
+    if not diff_marker or not snapshot_marker then
+        return
+    end
+
+    if n == 1 then
+        -- Reconstruct side 1 from diff: context lines + added lines, skip removed lines
+        local diff_lines = vim.api.nvim_buf_get_lines(self.bufnr, diff_marker, snapshot_marker - 1, false)
+        local result = {}
+        for _, line in ipairs(diff_lines) do
+            local first_char = line:sub(1, 1)
+            if first_char == " " then
+                table.insert(result, line:sub(2))
+            elseif first_char == "+" then
+                table.insert(result, line:sub(2))
+            end
+            -- Skip lines starting with - or backslash (label continuation)
+        end
+        vim.api.nvim_buf_set_lines(self.bufnr, conflict_start - 1, conflict_end, false, result)
+    elseif n == 2 then
+        -- Get snapshot content
+        local snapshot_lines = vim.api.nvim_buf_get_lines(self.bufnr, snapshot_marker, conflict_end - 1, false)
+        vim.api.nvim_buf_set_lines(self.bufnr, conflict_start - 1, conflict_end, false, snapshot_lines)
+    end
+end
+
+function JjConflict:choose_side1()
+    self:choose_side_n(1)
 end
 
 function JjConflict:choose_side2()
-    local conflict_start, conflict_end, _, snapshot_marker = self:find_conflict_markers()
-    if not conflict_start or not conflict_end or not snapshot_marker then
-        return
-    end
-
-    -- Get snapshot content (lines between snapshot marker and end marker)
-    local snapshot_lines = vim.api.nvim_buf_get_lines(self.bufnr, snapshot_marker, conflict_end - 1, false)
-
-    -- Replace the entire conflict block with the snapshot content
-    vim.api.nvim_buf_set_lines(self.bufnr, conflict_start - 1, conflict_end, false, snapshot_lines)
+    self:choose_side_n(2)
 end
 
 function JjConflict:choose_both()
@@ -293,13 +396,23 @@ function JjConflict:choose_current()
     -- If cursor is on start marker or end marker, do nothing
 end
 
---- Check if the buffer contains a Jujutsu conflict (has %%%%%%% marker)
+--- Check if the buffer contains a Jujutsu conflict
+--- Detects both diff-style (has %%%%%%%) and snapshot-style (has -------)
 ---@param bufnr integer
 ---@return boolean
 function M.is_jj_conflict(bufnr)
     local found = false
     vim.api.nvim_buf_call(bufnr, function()
-        found = vim.fn.search(JJ_DIFF_MARKER, "ncw") ~= 0
+        -- Check for diff-style marker (%%%%%%%)
+        if vim.fn.search(JJ_DIFF_MARKER, "ncw") ~= 0 then
+            found = true
+            return
+        end
+        -- Check for snapshot-style base marker (-------)
+        if vim.fn.search(JJ_BASE_MARKER, "ncw") ~= 0 then
+            found = true
+            return
+        end
     end)
     return found
 end

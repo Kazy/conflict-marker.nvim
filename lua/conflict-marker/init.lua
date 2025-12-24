@@ -459,6 +459,14 @@ function M.setup(config)
         default = true,
         bg = diff_add.bg,
     })
+    vim.api.nvim_set_hl(0, "ConflictJjBaseMarker", {
+        default = true,
+        bold = true,
+        fg = "LightGray",
+    })
+    vim.api.nvim_set_hl(0, "ConflictJjBase", {
+        default = true,
+    })
 
     ---@param bufnr integer
     local function check_file(bufnr)

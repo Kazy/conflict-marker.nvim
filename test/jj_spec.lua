@@ -217,6 +217,65 @@ describe("jujutsu", function()
             assert.equals("ConflictJjSnapshot", result.snapshot_hl_3, "Snapshot content should be highlighted")
         end)
 
+        it("highlights snapshot-style conflict with multiple sides and base", function()
+            lines = {
+                [[<<<<<<< conflict 1 of 1]],
+                [[+++++++ side A]],
+                [[content from A]],
+                [[more A content]],
+                [[------- base]],
+                [[base content]],
+                [[+++++++ side B]],
+                [[content from B]],
+                [[more B content]],
+                [[>>>>>>> conflict 1 of 1 ends]],
+            }
+
+            local result = exec_lua(
+                [[
+                    local lines = ({...})[1]
+                    vim.api.nvim_buf_set_lines(0, 0, -1, true, lines)
+                    vim.cmd("doautocmd BufReadPost")
+
+                    local ns = vim.api.nvim_get_namespaces()["conflict-marker.nvim/jj-hl"]
+                    local extmarks = vim.api.nvim_buf_get_extmarks(0, ns, 0, -1, { details = true })
+                    local highlights = {}
+                    for _, mark in ipairs(extmarks) do
+                        local row = mark[2]
+                        local details = mark[4]
+                        if details.hl_group then
+                            highlights[row + 1] = details.hl_group
+                        end
+                    end
+
+                    return {
+                        start_hl = highlights[1],
+                        snapshot_a_marker = highlights[2],
+                        snapshot_a_content1 = highlights[3],
+                        snapshot_a_content2 = highlights[4],
+                        base_marker = highlights[5],
+                        base_content = highlights[6],
+                        snapshot_b_marker = highlights[7],
+                        snapshot_b_content1 = highlights[8],
+                        snapshot_b_content2 = highlights[9],
+                        end_hl = highlights[10],
+                    }
+                ]],
+                lines
+            )
+
+            assert.equals("ConflictJjStartMarker", result.start_hl)
+            assert.equals("ConflictJjSnapshotMarker", result.snapshot_a_marker)
+            assert.equals("ConflictJjSnapshot", result.snapshot_a_content1)
+            assert.equals("ConflictJjSnapshot", result.snapshot_a_content2)
+            assert.equals("ConflictJjBaseMarker", result.base_marker)
+            assert.equals("ConflictJjBase", result.base_content)
+            assert.equals("ConflictJjSnapshotMarker", result.snapshot_b_marker)
+            assert.equals("ConflictJjSnapshot", result.snapshot_b_content1)
+            assert.equals("ConflictJjSnapshot", result.snapshot_b_content2)
+            assert.equals("ConflictJjEndMarker", result.end_hl)
+        end)
+
         it("highlights complex conflict with snapshot first and multiple diff sections", function()
             lines = {
                 [[<<<<<<< conflict 1 of 1]],
@@ -491,6 +550,86 @@ describe("jujutsu", function()
                 "grapefruit",
                 "orange",
             }, result)
+        end)
+
+        it("Conflict side1 chooses first snapshot in snapshot-style conflict", function()
+            lines = {
+                [[<<<<<<< conflict 1 of 1]],
+                [[+++++++ side A]],
+                [[content from A]],
+                [[------- base]],
+                [[base content]],
+                [[+++++++ side B]],
+                [[content from B]],
+                [[>>>>>>> conflict 1 of 1 ends]],
+            }
+
+            local result = exec_lua(
+                [[
+                    local lines = ({...})[1]
+                    vim.api.nvim_buf_set_lines(0, 0, -1, true, lines)
+                    vim.cmd("doautocmd BufReadPost")
+                    vim.cmd("Conflict side1")
+                    return vim.api.nvim_buf_get_lines(0, 0, -1, true)
+                ]],
+                lines
+            )
+
+            assert.is_same({ "content from A" }, result)
+        end)
+
+        it("Conflict side2 chooses second snapshot in snapshot-style conflict", function()
+            lines = {
+                [[<<<<<<< conflict 1 of 1]],
+                [[+++++++ side A]],
+                [[content from A]],
+                [[------- base]],
+                [[base content]],
+                [[+++++++ side B]],
+                [[content from B]],
+                [[>>>>>>> conflict 1 of 1 ends]],
+            }
+
+            local result = exec_lua(
+                [[
+                    local lines = ({...})[1]
+                    vim.api.nvim_buf_set_lines(0, 0, -1, true, lines)
+                    vim.cmd("doautocmd BufReadPost")
+                    vim.cmd("Conflict side2")
+                    return vim.api.nvim_buf_get_lines(0, 0, -1, true)
+                ]],
+                lines
+            )
+
+            assert.is_same({ "content from B" }, result)
+        end)
+
+        it("Conflict side3 chooses third snapshot in 3-way conflict", function()
+            lines = {
+                [[<<<<<<< conflict 1 of 1]],
+                [[+++++++ side A]],
+                [[content A]],
+                [[------- base]],
+                [[base content]],
+                [[+++++++ side B]],
+                [[content B]],
+                [[+++++++ side C]],
+                [[content C]],
+                [[>>>>>>> conflict 1 of 1 ends]],
+            }
+
+            local result = exec_lua(
+                [[
+                    local lines = ({...})[1]
+                    vim.api.nvim_buf_set_lines(0, 0, -1, true, lines)
+                    vim.cmd("doautocmd BufReadPost")
+                    vim.cmd("Conflict side3")
+                    return vim.api.nvim_buf_get_lines(0, 0, -1, true)
+                ]],
+                lines
+            )
+
+            assert.is_same({ "content C" }, result)
         end)
 
         it("Conflict current chooses side2 when cursor is in snapshot section", function()
