@@ -3,8 +3,8 @@ local jj = require("conflict-marker.jj")
 
 local M = {}
 
-local CONFLICT_START = "^<<<<<<<"
-local CONFLICT_END = "^>>>>>>>"
+local CONFLICT_START = utils.CONFLICT_START
+local CONFLICT_END = utils.CONFLICT_END
 local CONFLICT_MID = "^=======$"
 local CONFLICT_BASE = "^|||||||"
 
@@ -19,8 +19,10 @@ local HL_CONFLICT_BASE = "ConflictBase"
 
 local NS_HL = vim.api.nvim_create_namespace("conflict-marker.nvim/hl")
 
+---@alias conflict-marker.AnyConflict conflict-marker.Conflict | conflict-marker.JjConflict
+
 ---@class conflict-marker.Config
----@field on_attach fun(arg: conflict-marker.Conflict)
+---@field on_attach fun(arg: conflict-marker.AnyConflict)
 ---@field highlights boolean
 M.config = {
     highlights = true,
@@ -219,7 +221,7 @@ end
 
 ---@param fn fun()
 function Conflict:in_buf(fn)
-    vim.api.nvim_buf_call(self.bufnr, fn)
+    utils.in_buf(self.bufnr, fn)
 end
 
 ---returns [down, up] lines
